@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">SoundPulse</string>
+    <string name="sign_in_headline">আপনার সাথে চলা সঙ্গীত</string>
+    <string name="sign_in_subtitle">স্টুডিও হাই-ফাই কোয়ালিটিতে শুনুন, অফলাইনে সেভ করুন এবং সব ডিভাইসে সিঙ্ক রাখুন।</string>
+    <string name="sign_in_google">Google দিয়ে সাইন ইন করুন</string>
+    <string name="nav_home">হোম</string>
+    <string name="nav_explore">এক্সপ্লোর</string>
+    <string name="nav_search">সার্চ</string>
+    <string name="nav_library">লাইব্রেরি</string>
+    <string name="nav_settings">সেটিংস</string>
+    <string name="offline_mode_label">অফলাইন মোড</string>
+    <string name="bluetooth_output_label">অডিও আউটপুট</string>
+    <string name="playback_channel_name">মিউজিক প্লেব্যাক</string>
+    <string name="widget_tap_to_play">মিউজিক স্টুডিও খুলতে ট্যাপ করুন</string>
+    <string name="widget_description">SoundPulse দ্রুত মিউজিক প্লেয়ার কন্ট্রোল</string>
+    <string name="widget_prev">আগের গান</string>
+    <string name="widget_play_pause">প্লে বা পজ</string>
+    <string name="widget_next">পরের গান</string>
+</resources>

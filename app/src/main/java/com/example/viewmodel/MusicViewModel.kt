@@ -1,0 +1,1438 @@
+package com.example.viewmodel
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
+import com.example.data.local.AudioPreferencesDataStore
+import com.example.data.local.DeviceAudioScanner
+import com.example.data.local.LocalGuestLibraryRepository
+import com.example.data.local.OfflineDownloadManager
+import com.example.data.local.OfflineTrackEntity
+import com.example.data.remote.AppTelemetryRepository
+import com.example.data.remote.LyricsRepository
+import com.example.data.remote.OnlineMusicRepository
+import com.example.data.remote.SyncedLibraryRepository
+import com.example.media.AudioOutputManager
+import com.example.media.AudioOutputState
+import com.example.media.PlaybackController
+import com.example.media.PlaybackUiState
+import com.example.media.YouTubeBackgroundService
+import com.example.media.YouTubeEmbedState
+import com.example.media.YouTubePlaybackBridge
+import com.example.media.YouTubePlayerController
+import com.example.media.YouTubeServiceCommand
+import com.example.model.AppInstallRecord
+import com.example.model.AppLanguage
+import com.example.model.AppMetricsSummary
+import com.example.model.AppReleaseInfo
+import com.example.model.DownloadQuality
+import com.example.model.EqualizerPreset
+import com.example.model.EqualizerState
+import com.example.model.LikedTrack
+import com.example.model.ListeningHistoryEntry
+import com.example.model.LyricsCandidate
+import com.example.model.LyricsUiState
+import com.example.model.RepeatModeOption
+import com.example.model.SleepTimerState
+import com.example.model.StreamQuality
+import com.example.model.SyncedPlaylist
+import com.example.model.Track
+import com.example.model.UserProfile
+import com.example.ui.theme.AppThemeStyle
+import com.example.widget.SoundPulseWidgetProvider
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private data class YouTubePlaybackSession(
+    val activeTrack: Track? = null,
+    val queue: List<Track> = emptyList(),
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatModeOption = RepeatModeOption.OFF,
+    val embedState: YouTubeEmbedState = YouTubeEmbedState()
+)
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+class MusicViewModel(
+    context: Context,
+    currentUserId: String?,
+    private val displayName: String,
+    private val email: String?,
+    private val photoUrl: String?,
+    private val syncedRepo: SyncedLibraryRepository,
+    private val telemetryRepo: AppTelemetryRepository,
+    private val localGuestRepo: LocalGuestLibraryRepository,
+    private val deviceAudioScanner: DeviceAudioScanner,
+    private val onlineMusicRepo: OnlineMusicRepository,
+    private val lyricsRepo: LyricsRepository,
+    private val downloadManager: OfflineDownloadManager,
+    private val prefsDataStore: AudioPreferencesDataStore,
+    private val playbackController: PlaybackController,
+    private val audioOutputManager: AudioOutputManager
+) : ViewModel() {
+
+    private val appContext = context.applicationContext
+    private val uid: String? = currentUserId?.takeIf { it.isNotBlank() }
+
+    private var youtubeController: YouTubePlayerController? = null
+    private val _youtubeSession = MutableStateFlow(YouTubePlaybackSession())
+
+    private val _openFullPlayerEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val openFullPlayerEvents: SharedFlow<Unit> = _openFullPlayerEvents.asSharedFlow()
+
+    val isYouTubeApiKeyConfigured: Boolean = onlineMusicRepo.isApiKeyConfigured()
+
+    val playbackState: StateFlow<PlaybackUiState> = combine(
+        playbackController.uiState,
+        _youtubeSession
+    ) { localState, yt ->
+        val ytTrack = yt.activeTrack
+        if (ytTrack != null) {
+            PlaybackUiState(
+                currentTrack = ytTrack,
+                queue = yt.queue,
+                playing = yt.embedState.playing,
+                buffering = yt.embedState.buffering,
+                positionMs = yt.embedState.positionMs,
+                durationMs = yt.embedState.durationMs.coerceAtLeast(ytTrack.durationSec * 1000L),
+                shuffleEnabled = yt.shuffleEnabled,
+                repeatMode = yt.repeatMode,
+                activeQuality = localState.activeQuality,
+                activeEqPreset = localState.activeEqPreset,
+                equalizerState = localState.equalizerState,
+                playingFromOfflineCache = false,
+                errorMessage = yt.embedState.errorMessage,
+                playbackSpeed = localState.playbackSpeed,
+                crossfadeSec = localState.crossfadeSec
+            )
+        } else {
+            localState
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), playbackController.uiState.value)
+
+    val audioOutputState: StateFlow<AudioOutputState> = audioOutputManager.outputState
+    val downloadProgress: StateFlow<Map<String, Float>> = downloadManager.downloadProgress
+
+    val appMetrics: StateFlow<AppMetricsSummary> = telemetryRepo.observeGlobalMetrics()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppMetricsSummary())
+
+    val creatorInstallRecords: StateFlow<List<AppInstallRecord>> = telemetryRepo.observeCreatorInstallRecords()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val installId: StateFlow<String> = prefsDataStore.installIdFlow
+        .map { it.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), "")
+
+    val developerModeUnlocked: StateFlow<Boolean> = prefsDataStore.developerModeUnlocked
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
+    val latestRelease: StateFlow<AppReleaseInfo?> = telemetryRepo.observeLatestRelease()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    val availableUpdate: StateFlow<AppReleaseInfo?> = latestRelease
+        .map { release ->
+            if (release != null &&
+                release.versionCode > BuildConfig.VERSION_CODE.toLong() &&
+                release.downloadUrl.isNotBlank()
+            ) {
+                release
+            } else {
+                null
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    private val _isPublishingRelease = MutableStateFlow(false)
+    val isPublishingRelease: StateFlow<Boolean> = _isPublishingRelease.asStateFlow()
+
+    private var versionTapCount = 0
+
+    val offlineOnlyMode: StateFlow<Boolean> = prefsDataStore.offlineOnlyMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
+    val darkThemeEnabled: StateFlow<Boolean> = prefsDataStore.darkThemeEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
+
+    val appThemeStyle: StateFlow<AppThemeStyle> = prefsDataStore.appThemeStyle
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppThemeStyle.CRIMSON_PULSE)
+
+    val backgroundPlayEnabled: StateFlow<Boolean> = prefsDataStore.backgroundPlayEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
+
+    val playbackSpeed: StateFlow<Float> = prefsDataStore.playbackSpeed
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 1.0f)
+
+    val crossfadeSec: StateFlow<Int> = prefsDataStore.crossfadeSec
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0)
+
+    val appLanguage: StateFlow<AppLanguage> = prefsDataStore.appLanguage
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppLanguage.ENGLISH)
+
+    private val _sleepTimerState = MutableStateFlow(SleepTimerState())
+    val sleepTimerState: StateFlow<SleepTimerState> = _sleepTimerState.asStateFlow()
+    private var sleepTimerJob: Job? = null
+
+    val offlineTracks: StateFlow<List<OfflineTrackEntity>> = downloadManager.offlineTracks
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _deviceTracks = MutableStateFlow<List<Track>>(emptyList())
+    val deviceTracks: StateFlow<List<Track>> = _deviceTracks.asStateFlow()
+
+    private val _isScanningDevice = MutableStateFlow(false)
+    val isScanningDevice: StateFlow<Boolean> = _isScanningDevice.asStateFlow()
+
+    private val _hasAudioPermission = MutableStateFlow(deviceAudioScanner.hasAudioScanPermission())
+    val hasAudioPermission: StateFlow<Boolean> = _hasAudioPermission.asStateFlow()
+
+    private val _onlineSearchResults = MutableStateFlow<List<Track>>(emptyList())
+    val onlineSearchResults: StateFlow<List<Track>> = _onlineSearchResults.asStateFlow()
+
+    private val _trendingOnlineTracks = MutableStateFlow<List<Track>>(emptyList())
+    val trendingOnlineTracks: StateFlow<List<Track>> = _trendingOnlineTracks.asStateFlow()
+
+    private val _isSearchingOnline = MutableStateFlow(false)
+    val isSearchingOnline: StateFlow<Boolean> = _isSearchingOnline.asStateFlow()
+
+    private val _onlineSearchError = MutableStateFlow<String?>(null)
+    val onlineSearchError: StateFlow<String?> = _onlineSearchError.asStateFlow()
+
+    val userProfileState: StateFlow<UiState<UserProfile?>> = if (uid != null) {
+        syncedRepo.observeUserProfile(uid)
+            .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = unwrapFirestoreError(error)
+                if (firestoreError == null && error is CancellationException) throw error
+                val root = firestoreError ?: error
+                Log.w(TAG, "Error observing profile", root)
+                emit(UiState.Error(root.message ?: "Failed to sync profile"))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+    } else {
+        prefsDataStore.guestProfile
+            .map<UserProfile, UiState<UserProfile?>> { UiState.Success(it) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+    }
+
+    val playlistsState: StateFlow<UiState<List<SyncedPlaylist>>> = if (uid != null) {
+        syncedRepo.observePlaylists(uid)
+            .map<List<SyncedPlaylist>, UiState<List<SyncedPlaylist>>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = unwrapFirestoreError(error)
+                if (firestoreError == null && error is CancellationException) throw error
+                val root = firestoreError ?: error
+                Log.w(TAG, "Error observing playlists", root)
+                emit(UiState.Error(root.message ?: "Failed to sync playlists"))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+    } else {
+        localGuestRepo.observePlaylists()
+            .map<List<SyncedPlaylist>, UiState<List<SyncedPlaylist>>> { UiState.Success(it) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+    }
+
+    val likedTracksState: StateFlow<UiState<List<LikedTrack>>> = if (uid != null) {
+        syncedRepo.observeLikedTracks(uid)
+            .map<List<LikedTrack>, UiState<List<LikedTrack>>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = unwrapFirestoreError(error)
+                if (firestoreError == null && error is CancellationException) throw error
+                val root = firestoreError ?: error
+                Log.w(TAG, "Error observing liked tracks", root)
+                emit(UiState.Error(root.message ?: "Failed to sync liked songs"))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+    } else {
+        localGuestRepo.observeLikedTracks()
+            .map<List<LikedTrack>, UiState<List<LikedTrack>>> { UiState.Success(it) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+    }
+
+    val historyState: StateFlow<UiState<List<ListeningHistoryEntry>>> = if (uid != null) {
+        syncedRepo.observeListeningHistory(uid)
+            .map<List<ListeningHistoryEntry>, UiState<List<ListeningHistoryEntry>>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = unwrapFirestoreError(error)
+                if (firestoreError == null && error is CancellationException) throw error
+                val root = firestoreError ?: error
+                Log.w(TAG, "Error observing history", root)
+                emit(UiState.Error(root.message ?: "Failed to sync listening history"))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+    } else {
+        localGuestRepo.observeListeningHistory()
+            .map<List<ListeningHistoryEntry>, UiState<List<ListeningHistoryEntry>>> { UiState.Success(it) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+    }
+
+    // Combined scanned phone audio + downloaded/imported offline files
+    val allPlayableTracks: StateFlow<List<Track>> = combine(
+        offlineTracks,
+        _deviceTracks
+    ) { offline, scanned ->
+        val savedOffline = offline.map { entity ->
+            Track(
+                id = entity.trackId,
+                title = entity.title,
+                artist = entity.artist,
+                album = entity.album,
+                genre = entity.genre,
+                mood = "Offline",
+                durationSec = entity.durationSec,
+                streamUrl = "",
+                coverKey = entity.coverKey,
+                hiResAvailable = false,
+                localImportedUri = "file://${entity.localFilePath}",
+                folderPath = "SoundPulse Offline"
+            )
+        }
+        (scanned + savedOffline).distinctBy { it.id }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _lyricsState = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
+    val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
+
+    private var lyricsJob: Job? = null
+
+    private val _snackbarMessage = MutableStateFlow<String?>(null)
+    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            telemetryRepo.registerOrHeartbeatInstall(isSignedIn = uid != null)
+            if (uid != null) {
+                syncedRepo.ensureUserProfile(uid, displayName, email, photoUrl)
+                    .onSuccess { createdNew ->
+                        if (createdNew) {
+                            telemetryRepo.incrementSignedInUsersCounter()
+                        }
+                    }
+                    .onFailure { err ->
+                        _snackbarMessage.value = err.localizedMessage ?: "Profile sync failed"
+                    }
+            }
+        }
+
+        // Keep PlaybackController synced with offline files and scanned tracks
+        viewModelScope.launch {
+            offlineTracks.collect { list ->
+                playbackController.updateOfflineIndex(list.associate { it.trackId to it.localFilePath })
+            }
+        }
+        viewModelScope.launch {
+            allPlayableTracks.collect { tracks ->
+                playbackController.updateKnownTracks(tracks)
+            }
+        }
+
+        // Sync saved custom 5-band Equalizer + BassBoost + Virtualizer state
+        viewModelScope.launch {
+            prefsDataStore.equalizerState.collect { eqState ->
+                playbackController.applyEqualizerState(eqState)
+            }
+        }
+
+        // Sync saved Playback Speed & Crossfade duration
+        viewModelScope.launch {
+            prefsDataStore.playbackSpeed.collect { speed ->
+                playbackController.setPlaybackSpeed(speed)
+                youtubeController?.setPlaybackSpeed(speed)
+            }
+        }
+        viewModelScope.launch {
+            prefsDataStore.crossfadeSec.collect { sec ->
+                playbackController.setCrossfadeSec(sec)
+            }
+        }
+
+        // Keep Home Screen Widget synced with active playback state
+        viewModelScope.launch {
+            playbackState
+                .map { Triple(it.currentTrack?.title, it.currentTrack?.artist, it.playing) }
+                .distinctUntilChanged()
+                .collect { (title, artist, isPlaying) ->
+                    SoundPulseWidgetProvider.updateWidgets(
+                        context = appContext,
+                        title = title,
+                        artist = artist,
+                        isPlaying = isPlaying
+                    )
+                }
+        }
+
+        // Sync audio settings from active profile into PlaybackController
+        viewModelScope.launch {
+            userProfileState.collect { state ->
+                if (state is UiState.Success && state.data != null) {
+                    val profile = state.data
+                    playbackController.setStreamQuality(StreamQuality.fromRaw(profile.streamingQualityWifi))
+                    if (uid != null) {
+                        val cloudPreset = EqualizerPreset.fromRaw(profile.equalizerPreset)
+                        if (cloudPreset != EqualizerPreset.CUSTOM &&
+                            cloudPreset != playbackController.uiState.value.equalizerState.preset
+                        ) {
+                            playbackController.setEqualizerPreset(cloudPreset)
+                        }
+                        prefsDataStore.setDarkThemeEnabled(profile.darkThemeEnabled)
+                    }
+                }
+            }
+        }
+
+        // Automatically identify song & fetch synced LRC lyrics when track changes
+        viewModelScope.launch {
+            playbackState
+                .map { it.currentTrack }
+                .distinctUntilChanged { a, b -> a?.id == b?.id }
+                .collect { track ->
+                    if (track == null) {
+                        _lyricsState.value = LyricsUiState.Idle
+                    } else {
+                        loadLyricsForTrack(track)
+                    }
+                }
+        }
+
+        // Automatically scan phone memory on launch if permission is already granted
+        if (deviceAudioScanner.hasAudioScanPermission()) {
+            scanDeviceMusic(showToast = false)
+        }
+
+        // Load full-length trending online tracks with zero login required
+        loadTrendingOnlineTracks()
+
+        // Handle lock-screen & notification actions for YouTube background playback
+        viewModelScope.launch {
+            YouTubePlaybackBridge.commands.collect { cmd ->
+                when (cmd) {
+                    YouTubeServiceCommand.Play -> youtubeController?.play()
+                    YouTubeServiceCommand.Pause -> youtubeController?.pause()
+                    YouTubeServiceCommand.TogglePlayPause -> togglePlayPause()
+                    YouTubeServiceCommand.Next -> skipNext()
+                    YouTubeServiceCommand.Previous -> skipPrevious()
+                    is YouTubeServiceCommand.SeekTo -> seekTo(cmd.positionMs)
+                    YouTubeServiceCommand.Stop -> stopYouTubePlayback()
+                }
+            }
+        }
+
+        // Keep YouTubeBackgroundService foreground notification synced while playing
+        viewModelScope.launch {
+            var lastServiceRunning = false
+            var lastTrackId: String? = null
+            var lastPlayingState: Boolean? = null
+            var lastPositionSentMs = -10_000L
+
+            combine(_youtubeSession, backgroundPlayEnabled) { session, bgEnabled ->
+                session to bgEnabled
+            }.collect { (session, bgEnabled) ->
+                val track = session.activeTrack
+                val shouldKeepService = track != null && bgEnabled &&
+                    (session.embedState.playing || session.embedState.buffering || lastServiceRunning)
+
+                if (shouldKeepService) {
+                    val activeTrack = checkNotNull(track)
+                    val posMs = session.embedState.positionMs
+                    val durMs = session.embedState.durationMs.coerceAtLeast(activeTrack.durationSec * 1000L)
+                    val trackChanged = activeTrack.id != lastTrackId
+                    val playStateChanged = session.embedState.playing != lastPlayingState
+                    val positionAdvancedEnough = kotlin.math.abs(posMs - lastPositionSentMs) >= 4000L
+
+                    if (!lastServiceRunning || trackChanged || playStateChanged || positionAdvancedEnough) {
+                        lastServiceRunning = true
+                        lastTrackId = activeTrack.id
+                        lastPlayingState = session.embedState.playing
+                        lastPositionSentMs = posMs
+                        YouTubeBackgroundService.startOrUpdate(
+                            context = appContext,
+                            title = activeTrack.title,
+                            artist = activeTrack.artist,
+                            isPlaying = session.embedState.playing || session.embedState.buffering,
+                            positionMs = posMs,
+                            durationMs = durMs
+                        )
+                    }
+                } else if (lastServiceRunning) {
+                    lastServiceRunning = false
+                    lastTrackId = null
+                    lastPlayingState = null
+                    lastPositionSentMs = -10_000L
+                    YouTubeBackgroundService.stop(appContext)
+                }
+            }
+        }
+    }
+
+    fun loadLyricsForTrack(track: Track) {
+        lyricsJob?.cancel()
+        val queryLabel = lyricsRepo.buildSuggestedQuery(track)
+        _lyricsState.value = LyricsUiState.Loading(trackId = track.id, queryLabel = queryLabel)
+        lyricsJob = viewModelScope.launch {
+            lyricsRepo.getLyricsForTrack(track)
+                .onSuccess { result ->
+                    _lyricsState.value = LyricsUiState.Loaded(result)
+                }
+                .onFailure { err ->
+                    _lyricsState.value = LyricsUiState.NotFound(
+                        trackId = track.id,
+                        suggestedQuery = queryLabel,
+                        message = err.localizedMessage ?: "No synced lyrics found yet"
+                    )
+                }
+        }
+    }
+
+    fun identifyAndSearchLyrics(query: String) {
+        val track = playbackState.value.currentTrack ?: return
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return
+        lyricsJob?.cancel()
+        _lyricsState.value = LyricsUiState.Loading(trackId = track.id, queryLabel = trimmed)
+        lyricsJob = viewModelScope.launch {
+            lyricsRepo.identifyAndSearchLyrics(track, trimmed)
+                .onSuccess { result ->
+                    _lyricsState.value = LyricsUiState.Loaded(result)
+                }
+                .onFailure { err ->
+                    _lyricsState.value = LyricsUiState.NotFound(
+                        trackId = track.id,
+                        suggestedQuery = trimmed,
+                        message = err.localizedMessage ?: "No lyrics matched \"$trimmed\""
+                    )
+                }
+        }
+    }
+
+    fun selectLyricsCandidate(candidate: LyricsCandidate) {
+        val track = playbackState.value.currentTrack ?: return
+        val currentCandidates = (_lyricsState.value as? LyricsUiState.Loaded)?.result?.candidates.orEmpty()
+        viewModelScope.launch {
+            val updated = lyricsRepo.applyCandidateForTrack(track, candidate, currentCandidates)
+            _lyricsState.value = LyricsUiState.Loaded(updated)
+            _snackbarMessage.value = "Synced lyrics: ${updated.identifiedTitle}"
+        }
+    }
+
+    fun adjustLyricsOffset(deltaMs: Long) {
+        val current = (_lyricsState.value as? LyricsUiState.Loaded)?.result ?: return
+        val nextOffset = (current.offsetMs + deltaMs).coerceIn(-15_000L, 15_000L)
+        viewModelScope.launch {
+            val updated = lyricsRepo.updateOffsetForTrack(current.trackId, nextOffset)
+                ?: current.copy(offsetMs = nextOffset)
+            _lyricsState.value = LyricsUiState.Loaded(updated)
+        }
+    }
+
+    fun resetLyricsOffset() {
+        val current = (_lyricsState.value as? LyricsUiState.Loaded)?.result ?: return
+        viewModelScope.launch {
+            val updated = lyricsRepo.updateOffsetForTrack(current.trackId, 0L)
+                ?: current.copy(offsetMs = 0L)
+            _lyricsState.value = LyricsUiState.Loaded(updated)
+        }
+    }
+
+    fun refreshAudioPermissionAndScan(showToast: Boolean = false) {
+        val granted = deviceAudioScanner.hasAudioScanPermission()
+        _hasAudioPermission.value = granted
+        if (granted) {
+            scanDeviceMusic(showToast = showToast)
+        }
+    }
+
+    fun scanDeviceMusic(showToast: Boolean = true) {
+        viewModelScope.launch {
+            _hasAudioPermission.value = deviceAudioScanner.hasAudioScanPermission()
+            if (!_hasAudioPermission.value) {
+                if (showToast) {
+                    _snackbarMessage.value = "Allow audio storage access in Settings to scan phone music"
+                }
+                return@launch
+            }
+            _isScanningDevice.value = true
+            try {
+                val scanned = deviceAudioScanner.scanPhoneAudio()
+                _deviceTracks.value = scanned
+                if (showToast) {
+                    _snackbarMessage.value = if (scanned.isNotEmpty()) {
+                        "Found ${scanned.size} songs in phone memory"
+                    } else {
+                        "No music files found in phone memory"
+                    }
+                }
+            } finally {
+                _isScanningDevice.value = false
+            }
+        }
+    }
+
+    fun loadTrendingOnlineTracks() {
+        viewModelScope.launch {
+            onlineMusicRepo.fetchTrendingTracks()
+                .onSuccess { tracks ->
+                    _trendingOnlineTracks.value = tracks
+                    playbackController.updateKnownTracks(tracks)
+                }
+        }
+    }
+
+    fun searchOnlineMusic(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            clearOnlineSearch()
+            return
+        }
+        viewModelScope.launch {
+            _isSearchingOnline.value = true
+            _onlineSearchError.value = null
+            onlineMusicRepo.searchOnlineSongs(trimmed)
+                .onSuccess { tracks ->
+                    _onlineSearchResults.value = tracks
+                    playbackController.updateKnownTracks(tracks)
+                }
+                .onFailure { err ->
+                    _onlineSearchError.value = err.localizedMessage ?: "Online music search failed"
+                }
+            _isSearchingOnline.value = false
+        }
+    }
+
+    fun clearOnlineSearch() {
+        _onlineSearchResults.value = emptyList()
+        _onlineSearchError.value = null
+        _isSearchingOnline.value = false
+    }
+
+    fun attachYouTubeController(controller: YouTubePlayerController) {
+        youtubeController = controller
+        controller.setPlaybackSpeed(playbackSpeed.value)
+    }
+
+    fun updateYouTubeEmbedState(embedState: YouTubeEmbedState) {
+        _youtubeSession.update { session ->
+            if (session.activeTrack == null) session else session.copy(embedState = embedState)
+        }
+    }
+
+    fun stopYouTubePlayback() {
+        _youtubeSession.update {
+            it.copy(
+                activeTrack = null,
+                queue = emptyList(),
+                embedState = YouTubeEmbedState()
+            )
+        }
+        youtubeController?.stopAndClear()
+        YouTubeBackgroundService.stop(appContext)
+    }
+
+    fun onYouTubeVideoEnded() {
+        if (_sleepTimerState.value.isActive && _sleepTimerState.value.stopAfterCurrentTrack) {
+            cancelSleepTimer(silent = true)
+            _youtubeSession.update {
+                it.copy(embedState = it.embedState.copy(playing = false))
+            }
+            _snackbarMessage.value = "Sleep timer finished — playback paused"
+            return
+        }
+        val session = _youtubeSession.value
+        val active = session.activeTrack ?: return
+        if (session.repeatMode == RepeatModeOption.ONE) {
+            val videoId = active.youtubeVideoId ?: return
+            youtubeController?.loadAndPlay(videoId, active.durationSec)
+            onTrackStartedPlayback(active)
+            return
+        }
+        skipNext(autoAdvance = true)
+    }
+
+    fun playTrack(track: Track, queue: List<Track> = allPlayableTracks.value) {
+        if (track.isYouTubeStream) {
+            val videoId = track.youtubeVideoId ?: return
+            val effectiveQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
+            playbackController.pauseIfPlaying()
+            _youtubeSession.update { current ->
+                current.copy(
+                    activeTrack = track,
+                    queue = effectiveQueue,
+                    embedState = YouTubeEmbedState(
+                        videoId = videoId,
+                        playing = false,
+                        buffering = true,
+                        positionMs = 0L,
+                        durationMs = track.durationSec.toLong().coerceAtLeast(0L) * 1000L,
+                        errorMessage = null
+                    )
+                )
+            }
+            youtubeController?.loadAndPlay(videoId, track.durationSec)
+            youtubeController?.setPlaybackSpeed(playbackSpeed.value)
+            onTrackStartedPlayback(track)
+            _openFullPlayerEvents.tryEmit(Unit)
+        } else {
+            if (_youtubeSession.value.activeTrack != null) {
+                _youtubeSession.update {
+                    it.copy(
+                        activeTrack = null,
+                        queue = emptyList(),
+                        embedState = YouTubeEmbedState()
+                    )
+                }
+                youtubeController?.stopAndClear()
+                YouTubeBackgroundService.stop(appContext)
+            }
+            playbackController.playTrack(track, queue, false)
+        }
+    }
+
+    fun onTrackStartedPlayback(track: Track) {
+        if (_sleepTimerState.value.isActive && _sleepTimerState.value.stopAfterCurrentTrack) {
+            if (track.id != lastSleepAnchorTrackId) {
+                cancelSleepTimer(silent = true)
+                playbackController.pauseIfPlaying()
+                youtubeController?.pause()
+                _snackbarMessage.value = "Sleep timer finished — playback paused"
+            }
+        }
+        viewModelScope.launch {
+            if (uid != null) {
+                syncedRepo.recordTrackPlay(uid, track)
+            } else {
+                localGuestRepo.recordTrackPlay(track)
+            }
+        }
+    }
+
+    fun togglePlayPause() {
+        val yt = _youtubeSession.value
+        if (yt.activeTrack != null) {
+            if (yt.embedState.playing) {
+                youtubeController?.pause()
+            } else {
+                youtubeController?.play()
+            }
+        } else {
+            playbackController.togglePlayPause()
+        }
+    }
+
+    fun seekTo(posMs: Long) {
+        val yt = _youtubeSession.value
+        if (yt.activeTrack != null) {
+            youtubeController?.seekTo(posMs)
+        } else {
+            playbackController.seekTo(posMs)
+        }
+    }
+
+    fun skipNext(autoAdvance: Boolean = false) {
+        val yt = _youtubeSession.value
+        val active = yt.activeTrack
+        if (active != null) {
+            val queue = yt.queue
+            if (queue.isEmpty()) return
+            val currentIdx = queue.indexOfFirst { it.id == active.id }
+            val nextTrack = when {
+                yt.shuffleEnabled && queue.size > 1 -> {
+                    queue.filter { it.id != active.id }.random()
+                }
+                currentIdx >= 0 && currentIdx + 1 < queue.size -> queue[currentIdx + 1]
+                yt.repeatMode == RepeatModeOption.ALL || !autoAdvance -> queue.first()
+                else -> null
+            }
+            if (nextTrack != null) {
+                playTrack(nextTrack, queue)
+            }
+        } else {
+            playbackController.skipNext()
+        }
+    }
+
+    fun skipPrevious() {
+        val yt = _youtubeSession.value
+        val active = yt.activeTrack
+        if (active != null) {
+            if (yt.embedState.positionMs > 4000L) {
+                seekTo(0L)
+                return
+            }
+            val queue = yt.queue
+            if (queue.isEmpty()) {
+                seekTo(0L)
+                return
+            }
+            val currentIdx = queue.indexOfFirst { it.id == active.id }
+            val prevTrack = when {
+                currentIdx > 0 -> queue[currentIdx - 1]
+                yt.repeatMode == RepeatModeOption.ALL -> queue.last()
+                else -> null
+            }
+            if (prevTrack != null) {
+                playTrack(prevTrack, queue)
+            } else {
+                seekTo(0L)
+            }
+        } else {
+            playbackController.skipPrevious()
+        }
+    }
+
+    fun toggleShuffle() {
+        if (_youtubeSession.value.activeTrack != null) {
+            _youtubeSession.update { it.copy(shuffleEnabled = !it.shuffleEnabled) }
+        } else {
+            playbackController.toggleShuffle()
+        }
+    }
+
+    fun cycleRepeatMode() {
+        if (_youtubeSession.value.activeTrack != null) {
+            _youtubeSession.update { current ->
+                val nextMode = when (current.repeatMode) {
+                    RepeatModeOption.OFF -> RepeatModeOption.ALL
+                    RepeatModeOption.ALL -> RepeatModeOption.ONE
+                    RepeatModeOption.ONE -> RepeatModeOption.OFF
+                }
+                current.copy(repeatMode = nextMode)
+            }
+        } else {
+            playbackController.cycleRepeatMode()
+        }
+    }
+
+    fun playNext(track: Track) {
+        val yt = _youtubeSession.value
+        val currentActive = playbackState.value.currentTrack
+        if (currentActive == null) {
+            playTrack(track, listOf(track))
+            return
+        }
+        if (yt.activeTrack != null && track.isYouTubeStream) {
+            val activeIdx = yt.queue.indexOfFirst { it.id == yt.activeTrack.id }.coerceAtLeast(0)
+            val updated = yt.queue.toMutableList().apply {
+                add((activeIdx + 1).coerceIn(0, size), track)
+            }
+            _youtubeSession.update { it.copy(queue = updated) }
+            _snackbarMessage.value = "Playing next: ${track.title}"
+        } else if (yt.activeTrack != null) {
+            // Switching source cleanly or appending local track next via playback
+            val activeIdx = yt.queue.indexOfFirst { it.id == yt.activeTrack.id }.coerceAtLeast(0)
+            val updated = yt.queue.toMutableList().apply {
+                add((activeIdx + 1).coerceIn(0, size), track)
+            }
+            _youtubeSession.update { it.copy(queue = updated) }
+            _snackbarMessage.value = "Playing next: ${track.title}"
+        } else if (!track.isYouTubeStream) {
+            playbackController.playNext(track)
+            _snackbarMessage.value = "Playing next: ${track.title}"
+        } else {
+            playTrack(track, listOf(track) + playbackState.value.queue)
+        }
+    }
+
+    fun addToQueue(track: Track) {
+        val yt = _youtubeSession.value
+        val currentActive = playbackState.value.currentTrack
+        if (currentActive == null) {
+            playTrack(track, listOf(track))
+            return
+        }
+        if (yt.activeTrack != null) {
+            _youtubeSession.update { it.copy(queue = it.queue + track) }
+            _snackbarMessage.value = "Added to queue: ${track.title}"
+        } else if (!track.isYouTubeStream) {
+            playbackController.addToQueue(track)
+            _snackbarMessage.value = "Added to queue: ${track.title}"
+        } else {
+            playTrack(track, playbackState.value.queue + track)
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val yt = _youtubeSession.value
+        if (yt.activeTrack != null) {
+            val queue = yt.queue
+            if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) return
+            val mutable = queue.toMutableList()
+            val item = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, item)
+            _youtubeSession.update { it.copy(queue = mutable) }
+        } else {
+            playbackController.moveQueueItem(fromIndex, toIndex)
+        }
+    }
+
+    fun removeFromQueue(index: Int) {
+        val yt = _youtubeSession.value
+        if (yt.activeTrack != null) {
+            val queue = yt.queue
+            if (index !in queue.indices) return
+            val activeIdx = queue.indexOfFirst { it.id == yt.activeTrack.id }
+            if (index == activeIdx && queue.size == 1) return
+            val mutable = queue.toMutableList().apply { removeAt(index) }
+            _youtubeSession.update { it.copy(queue = mutable) }
+        } else {
+            playbackController.removeQueueItem(index)
+        }
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        val yt = _youtubeSession.value
+        if (yt.activeTrack != null) {
+            val track = yt.queue.getOrNull(index) ?: return
+            playTrack(track, yt.queue)
+        } else {
+            playbackController.jumpToQueueIndex(index)
+        }
+    }
+
+    fun clearUpcomingQueue() {
+        val yt = _youtubeSession.value
+        if (yt.activeTrack != null) {
+            val active = yt.activeTrack
+            _youtubeSession.update { it.copy(queue = listOf(active)) }
+        } else {
+            playbackController.clearUpcomingQueue()
+        }
+        _snackbarMessage.value = "Cleared upcoming queue"
+    }
+
+    fun startSleepTimer(minutes: Int) {
+        val clamped = minutes.coerceIn(1, 240)
+        sleepTimerJob?.cancel()
+        lastSleepAnchorTrackId = null
+        val totalMs = clamped * 60_000L
+        _sleepTimerState.value = SleepTimerState(
+            isActive = true,
+            remainingMs = totalMs,
+            stopAfterCurrentTrack = false,
+            totalMinutes = clamped
+        )
+        _snackbarMessage.value = "Sleep timer set for $clamped min"
+        sleepTimerJob = viewModelScope.launch {
+            var remaining = totalMs
+            while (remaining > 0L) {
+                delay(1000L)
+                remaining = (remaining - 1000L).coerceAtLeast(0L)
+                _sleepTimerState.update {
+                    if (!it.isActive || it.stopAfterCurrentTrack) it else it.copy(remainingMs = remaining)
+                }
+            }
+            _sleepTimerState.value = SleepTimerState()
+            playbackController.pauseIfPlaying()
+            youtubeController?.pause()
+            _snackbarMessage.value = "Sleep timer finished — playback paused"
+        }
+    }
+
+    fun startSleepAfterCurrentTrack() {
+        sleepTimerJob?.cancel()
+        lastSleepAnchorTrackId = playbackState.value.currentTrack?.id
+        _sleepTimerState.value = SleepTimerState(
+            isActive = true,
+            remainingMs = 0L,
+            stopAfterCurrentTrack = true,
+            totalMinutes = 0
+        )
+        _snackbarMessage.value = "Playback will pause after this song"
+    }
+
+    fun cancelSleepTimer(silent: Boolean = false) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        lastSleepAnchorTrackId = null
+        _sleepTimerState.value = SleepTimerState()
+        if (!silent) {
+            _snackbarMessage.value = "Sleep timer turned off"
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        playbackController.setPlaybackSpeed(clamped)
+        youtubeController?.setPlaybackSpeed(clamped)
+        viewModelScope.launch {
+            prefsDataStore.setPlaybackSpeed(clamped)
+        }
+    }
+
+    fun setCrossfadeSec(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 12)
+        playbackController.setCrossfadeSec(clamped)
+        viewModelScope.launch {
+            prefsDataStore.setCrossfadeSec(clamped)
+        }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            prefsDataStore.setAppLanguage(language)
+            _snackbarMessage.value = when (language) {
+                AppLanguage.BANGLA -> "ভাষা বাংলা সেট করা হয়েছে"
+                AppLanguage.ENGLISH -> "Language set to English"
+                AppLanguage.SYSTEM -> "Following system language"
+            }
+        }
+    }
+
+    fun clearPlaybackError() {
+        _youtubeSession.update { it.copy(embedState = it.embedState.copy(errorMessage = null)) }
+        playbackController.clearError()
+    }
+
+    fun toggleLike(track: Track) {
+        viewModelScope.launch {
+            val likes = (likedTracksState.value as? UiState.Success)?.data.orEmpty()
+            val isCurrentlyLiked = likes.any { it.trackId == track.id }
+            val result = if (uid != null) {
+                syncedRepo.toggleLikeTrack(uid, track, isCurrentlyLiked)
+            } else {
+                localGuestRepo.toggleLikeTrack(track, isCurrentlyLiked)
+            }
+            result
+                .onSuccess {
+                    _snackbarMessage.value = if (isCurrentlyLiked) {
+                        "Removed from Liked Songs"
+                    } else {
+                        "Added to Liked Songs"
+                    }
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Failed to update liked songs"
+                }
+        }
+    }
+
+    fun createPlaylist(name: String, description: String, coverKey: String, initialTracks: List<String> = emptyList()) {
+        viewModelScope.launch {
+            val result = if (uid != null) {
+                syncedRepo.createPlaylist(uid, name, description, coverKey, initialTracks)
+            } else {
+                localGuestRepo.createPlaylist(name, description, coverKey, initialTracks)
+            }
+            result
+                .onSuccess { _snackbarMessage.value = "Created playlist \"$name\"" }
+                .onFailure { err -> _snackbarMessage.value = err.localizedMessage ?: "Failed to create playlist" }
+        }
+    }
+
+    fun addTrackToPlaylist(playlist: SyncedPlaylist, track: Track) {
+        viewModelScope.launch {
+            if (playlist.trackIds.contains(track.id)) {
+                _snackbarMessage.value = "Already in \"${playlist.name}\""
+                return@launch
+            }
+            val updated = playlist.trackIds + track.id
+            val result = if (uid != null) {
+                syncedRepo.updatePlaylistTracks(uid, playlist.id, updated)
+            } else {
+                localGuestRepo.updatePlaylistTracks(playlist.id, updated)
+            }
+            result
+                .onSuccess {
+                    _snackbarMessage.value = "Added \"${track.title}\" to ${playlist.name}"
+                    if (playlist.offlineSaved) {
+                        downloadTrack(track)
+                    }
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Failed to update playlist"
+                }
+        }
+    }
+
+    fun removeTrackFromPlaylist(playlist: SyncedPlaylist, trackId: String) {
+        viewModelScope.launch {
+            val updated = playlist.trackIds.filterNot { it == trackId }
+            val result = if (uid != null) {
+                syncedRepo.updatePlaylistTracks(uid, playlist.id, updated)
+            } else {
+                localGuestRepo.updatePlaylistTracks(playlist.id, updated)
+            }
+            result.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Failed to remove track"
+            }
+        }
+    }
+
+    fun deletePlaylist(playlist: SyncedPlaylist) {
+        viewModelScope.launch {
+            val result = if (uid != null) {
+                syncedRepo.deletePlaylist(uid, playlist.id)
+            } else {
+                localGuestRepo.deletePlaylist(playlist.id)
+            }
+            result
+                .onSuccess { _snackbarMessage.value = "Deleted \"${playlist.name}\"" }
+                .onFailure { err -> _snackbarMessage.value = err.localizedMessage ?: "Failed to delete playlist" }
+        }
+    }
+
+    fun togglePlaylistOffline(playlist: SyncedPlaylist) {
+        viewModelScope.launch {
+            val targetEnabled = !playlist.offlineSaved
+            if (uid != null) {
+                syncedRepo.togglePlaylistOfflineSaved(uid, playlist.id, targetEnabled)
+            } else {
+                localGuestRepo.togglePlaylistOfflineSaved(playlist.id, targetEnabled)
+            }
+            downloadManager.setPlaylistOfflineState(playlist.id, targetEnabled)
+            if (targetEnabled) {
+                val tracks = playlist.trackIds.mapNotNull { id ->
+                    allPlayableTracks.value.firstOrNull { it.id == id }
+                }
+                val quality = currentDownloadQuality()
+                var count = 0
+                tracks.forEach { track ->
+                    if (track.streamUrl.isNotBlank() && offlineTracks.value.none { it.trackId == track.id }) {
+                        downloadManager.downloadTrack(track, quality)
+                    }
+                    count++
+                }
+                _snackbarMessage.value = "Saved $count tracks in \"${playlist.name}\" for offline playback"
+            } else {
+                _snackbarMessage.value = "Offline sync disabled for \"${playlist.name}\""
+            }
+        }
+    }
+
+    fun downloadTrack(track: Track) {
+        viewModelScope.launch {
+            if (track.isYouTubeStream) {
+                _snackbarMessage.value = "YouTube tracks stream via the official embedded player."
+                return@launch
+            }
+            if (track.streamUrl.isBlank()) {
+                _snackbarMessage.value = "This song is already stored on your device"
+                return@launch
+            }
+            val quality = currentDownloadQuality()
+            downloadManager.downloadTrack(track, quality)
+                .onSuccess { _snackbarMessage.value = "Downloaded \"${track.title}\" for offline playback" }
+                .onFailure { err ->
+                    _snackbarMessage.value = "Download failed: ${err.localizedMessage ?: "Network error"}"
+                }
+        }
+    }
+
+    fun removeOfflineTrack(trackId: String) {
+        viewModelScope.launch {
+            downloadManager.removeOfflineTrack(trackId)
+            _snackbarMessage.value = "Removed offline audio from SoundPulse"
+        }
+    }
+
+    fun importLocalAudioUri(uri: Uri) {
+        viewModelScope.launch {
+            downloadManager.importLocalAudio(uri)
+                .onSuccess { entity ->
+                    _snackbarMessage.value = "Imported \"${entity.title}\" for offline playback"
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Failed to import audio file"
+                }
+        }
+    }
+
+    fun clearAllDownloads() {
+        viewModelScope.launch {
+            downloadManager.clearAllDownloads()
+            _snackbarMessage.value = "Cleared offline audio cache"
+        }
+    }
+
+    fun setOfflineOnlyMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsDataStore.setOfflineOnlyMode(enabled)
+            _snackbarMessage.value = if (enabled) {
+                "Offline Mode enabled — playing device & cached tracks only"
+            } else {
+                "All audio sources enabled"
+            }
+        }
+    }
+
+    fun setWifiQuality(quality: StreamQuality) {
+        playbackController.setStreamQuality(quality)
+        viewModelScope.launch {
+            prefsDataStore.updateGuestAudioSettings(wifiQuality = quality)
+            if (uid != null) {
+                syncedRepo.updateAudioSettings(uid, wifiQuality = quality)
+            }
+        }
+    }
+
+    fun setCellularQuality(quality: StreamQuality) {
+        viewModelScope.launch {
+            prefsDataStore.updateGuestAudioSettings(cellularQuality = quality)
+            if (uid != null) {
+                syncedRepo.updateAudioSettings(uid, cellularQuality = quality)
+            }
+        }
+    }
+
+    fun setDownloadQuality(quality: DownloadQuality) {
+        viewModelScope.launch {
+            prefsDataStore.updateGuestAudioSettings(downloadQuality = quality)
+            if (uid != null) {
+                syncedRepo.updateAudioSettings(uid, downloadQuality = quality)
+            }
+        }
+    }
+
+    fun setDownloadWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch {
+            prefsDataStore.updateGuestAudioSettings(downloadOverWifiOnly = wifiOnly)
+            if (uid != null) {
+                syncedRepo.updateAudioSettings(uid, downloadOverWifiOnly = wifiOnly)
+            }
+        }
+    }
+
+    fun setEqualizerPreset(preset: EqualizerPreset) {
+        val current = playbackController.uiState.value.equalizerState
+        val updated = if (preset == EqualizerPreset.CUSTOM) {
+            current.copy(preset = preset)
+        } else {
+            current.copy(
+                enabled = true,
+                preset = preset,
+                bandLevelsMb = preset.bandOffsetsMb,
+                bassBoostStrength = preset.bassBoostStrength,
+                virtualizerStrength = preset.virtualizerStrength
+            )
+        }
+        playbackController.applyEqualizerState(updated)
+        viewModelScope.launch {
+            prefsDataStore.saveEqualizerState(updated)
+            if (uid != null) {
+                syncedRepo.updateAudioSettings(uid, equalizerPreset = preset)
+            }
+        }
+    }
+
+    fun setEqualizerEnabled(enabled: Boolean) {
+        val updated = playbackController.uiState.value.equalizerState.copy(enabled = enabled)
+        playbackController.applyEqualizerState(updated)
+        viewModelScope.launch {
+            prefsDataStore.saveEqualizerState(updated)
+        }
+    }
+
+    fun setEqualizerBand(bandIndex: Int, levelMb: Int) {
+        val current = playbackController.uiState.value.equalizerState
+        val clamped = levelMb.coerceIn(current.minLevelMb, current.maxLevelMb)
+        val updatedBands = current.bandLevelsMb.toMutableList().apply {
+            while (size <= bandIndex) add(0)
+            this[bandIndex] = clamped
+        }
+        val updated = current.copy(
+            enabled = true,
+            preset = EqualizerPreset.CUSTOM,
+            bandLevelsMb = updatedBands
+        )
+        playbackController.applyEqualizerState(updated)
+        viewModelScope.launch {
+            prefsDataStore.saveEqualizerState(updated)
+        }
+    }
+
+    fun setBassBoost(strength: Int) {
+        val current = playbackController.uiState.value.equalizerState
+        val updated = current.copy(
+            enabled = true,
+            preset = EqualizerPreset.CUSTOM,
+            bassBoostStrength = strength.coerceIn(0, 1000)
+        )
+        playbackController.applyEqualizerState(updated)
+        viewModelScope.launch {
+            prefsDataStore.saveEqualizerState(updated)
+        }
+    }
+
+    fun setVirtualizer(strength: Int) {
+        val current = playbackController.uiState.value.equalizerState
+        val updated = current.copy(
+            enabled = true,
+            preset = EqualizerPreset.CUSTOM,
+            virtualizerStrength = strength.coerceIn(0, 1000)
+        )
+        playbackController.applyEqualizerState(updated)
+        viewModelScope.launch {
+            prefsDataStore.saveEqualizerState(updated)
+        }
+    }
+
+    fun setGaplessPlayback(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsDataStore.updateGuestAudioSettings(gaplessPlayback = enabled)
+            if (uid != null) {
+                syncedRepo.updateAudioSettings(uid, gaplessPlayback = enabled)
+            }
+        }
+    }
+
+    fun setDarkThemeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsDataStore.setDarkThemeEnabled(enabled)
+            if (uid != null) {
+                syncedRepo.updateAudioSettings(uid, darkThemeEnabled = enabled)
+            }
+        }
+    }
+
+    fun setAppThemeStyle(style: AppThemeStyle) {
+        viewModelScope.launch {
+            prefsDataStore.setAppThemeStyle(style)
+            if (uid != null) {
+                syncedRepo.updateAudioSettings(uid, darkThemeEnabled = style.isDark)
+            }
+            _snackbarMessage.value = "Theme: ${style.displayName}"
+        }
+    }
+
+    fun setBackgroundPlayEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsDataStore.setBackgroundPlayEnabled(enabled)
+            _snackbarMessage.value = if (enabled) {
+                "Background video playback enabled"
+            } else {
+                "Background playback paused when leaving app"
+            }
+        }
+    }
+
+    fun refreshAudioDevices() = audioOutputManager.refreshDevices()
+    fun openBluetoothSettings(context: android.content.Context) = audioOutputManager.openBluetoothSettings(context)
+    fun openMediaOutputSwitcher(context: android.content.Context) = audioOutputManager.openMediaOutputSwitcher(context)
+
+    fun onVersionRowTapped() {
+        if (developerModeUnlocked.value) {
+            _snackbarMessage.value = "Developer Mode is already enabled."
+            return
+        }
+        versionTapCount++
+        val remaining = DEV_UNLOCK_TAP_COUNT - versionTapCount
+        when {
+            remaining <= 0 -> {
+                versionTapCount = 0
+                viewModelScope.launch {
+                    prefsDataStore.setDeveloperModeUnlocked(true)
+                    _snackbarMessage.value = "Developer Mode is now enabled!"
+                }
+            }
+            remaining <= 4 -> {
+                _snackbarMessage.value = "You are now $remaining step${if (remaining == 1) "" else "s"} away from being a developer."
+            }
+        }
+    }
+
+    fun setDeveloperModeEnabled(enabled: Boolean) {
+        versionTapCount = 0
+        viewModelScope.launch {
+            prefsDataStore.setDeveloperModeUnlocked(enabled)
+            _snackbarMessage.value = if (enabled) {
+                "Developer Mode enabled"
+            } else {
+                "Developer Mode hidden"
+            }
+        }
+    }
+
+    fun publishAppRelease(
+        versionCode: Long,
+        versionName: String,
+        changelog: String,
+        downloadUrl: String,
+        fileSizeMb: Double,
+        apkSha256: String?,
+        forceUpdate: Boolean,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isPublishingRelease.value = true
+            telemetryRepo.publishAppRelease(
+                versionCode = versionCode,
+                versionName = versionName,
+                changelog = changelog,
+                downloadUrl = downloadUrl,
+                fileSizeMb = fileSizeMb,
+                apkSha256 = apkSha256,
+                forceUpdate = forceUpdate
+            ).onSuccess {
+                _snackbarMessage.value = "Published SoundPulse v$versionName update to all users"
+                onComplete(true, null)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Failed to publish update"
+                _snackbarMessage.value = msg
+                onComplete(false, msg)
+            }
+            _isPublishingRelease.value = false
+        }
+    }
+
+    suspend fun shouldNotifyNewRelease(versionCode: Long): Boolean {
+        val lastNotified = prefsDataStore.getLastNotifiedReleaseCode()
+        if (versionCode > lastNotified) {
+            prefsDataStore.markReleaseNotified(versionCode)
+            return true
+        }
+        return false
+    }
+
+    fun showMessage(message: String) {
+        _snackbarMessage.value = message
+    }
+
+    fun clearSnackbar() {
+        _snackbarMessage.value = null
+    }
+
+    private fun currentDownloadQuality(): DownloadQuality {
+        val raw = (userProfileState.value as? UiState.Success)?.data?.downloadQuality
+        return DownloadQuality.fromRaw(raw)
+    }
+
+    private fun unwrapFirestoreError(error: Throwable): FirebaseFirestoreException? =
+        generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+
+    private var lastSleepAnchorTrackId: String? = null
+
+    override fun onCleared() {
+        super.onCleared()
+        sleepTimerJob?.cancel()
+        YouTubeBackgroundService.stop(appContext)
+        playbackController.release()
+        audioOutputManager.release()
+    }
+
+    private companion object {
+        const val TAG = "MusicViewModel"
+        const val STOP_TIMEOUT_MS = 5000L
+        const val DEV_UNLOCK_TAP_COUNT = 7
+    }
+}

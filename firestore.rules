@@ -1,0 +1,406 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isCreatorAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email == 'nadimhowladar909@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidStreamQuality(val) {
+      return val is string && val in ['LOW', 'NORMAL', 'HIGH', 'HIFI'];
+    }
+
+    function isValidDownloadQuality(val) {
+      return val is string && val in ['NORMAL', 'HIGH', 'HIFI'];
+    }
+
+    function isValidEqPreset(val) {
+      return val is string && val in ['FLAT', 'BASS_BOOST', 'VOCAL', 'STUDIO_HIFI', 'LATE_NIGHT', 'CUSTOM'];
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 100 &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 150)) &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             isValidStreamQuality(data.streamingQualityWifi) &&
+             isValidStreamQuality(data.streamingQualityCellular) &&
+             isValidDownloadQuality(data.downloadQuality) &&
+             data.downloadOverWifiOnly is bool &&
+             isValidEqPreset(data.equalizerPreset) &&
+             data.gaplessPlayback is bool &&
+             data.darkThemeEnabled is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidPlaylist(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 80 &&
+             data.description is string &&
+             data.description.size() <= 240 &&
+             data.coverKey is string &&
+             data.coverKey.size() >= 1 &&
+             data.coverKey.size() <= 64 &&
+             data.trackIds is list &&
+             data.trackIds.size() <= 200 &&
+             (data.trackIds.size() == 0 || data.trackIds[0] is string) &&
+             data.offlineSaved is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidLikedTrack(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidId(data.trackId) &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 140 &&
+             data.artist is string &&
+             data.artist.size() >= 1 &&
+             data.artist.size() <= 100 &&
+             data.genre is string &&
+             data.genre.size() >= 1 &&
+             data.genre.size() <= 60 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidHistoryEntry(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidId(data.trackId) &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 140 &&
+             data.artist is string &&
+             data.artist.size() >= 1 &&
+             data.artist.size() <= 100 &&
+             data.genre is string &&
+             data.genre.size() >= 1 &&
+             data.genre.size() <= 60 &&
+             data.playCount is int &&
+             data.playCount >= 1 &&
+             data.playCount <= 1000000 &&
+             data.lastPlayedAt is timestamp &&
+             data.lastPlayedAt <= request.time &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidAppInstall(data, installId) {
+      return data.installId is string &&
+             data.installId == installId &&
+             isValidId(data.installId) &&
+             data.installId.size() >= 12 &&
+             data.appVersion is string &&
+             data.appVersion.size() >= 1 &&
+             data.appVersion.size() <= 32 &&
+             data.deviceModel is string &&
+             data.deviceModel.size() >= 1 &&
+             data.deviceModel.size() <= 80 &&
+             data.androidSdk is int &&
+             data.androidSdk >= 21 &&
+             data.androidSdk <= 60 &&
+             data.signedIn is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.lastActiveAt is timestamp &&
+             data.lastActiveAt <= request.time;
+    }
+
+    function isValidAppMetrics(data) {
+      return data.totalInstalls is int &&
+             data.totalInstalls >= 0 &&
+             data.totalInstalls <= 100000000 &&
+             data.signedInUsers is int &&
+             data.signedInUsers >= 0 &&
+             data.signedInUsers <= 100000000 &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidAppRelease(data) {
+      return data.versionCode is int &&
+             data.versionCode >= 1 &&
+             data.versionCode <= 1000000 &&
+             data.versionName is string &&
+             data.versionName.size() >= 1 &&
+             data.versionName.size() <= 32 &&
+             data.changelog is string &&
+             data.changelog.size() >= 1 &&
+             data.changelog.size() <= 1000 &&
+             data.downloadUrl is string &&
+             data.downloadUrl.size() >= 10 &&
+             data.downloadUrl.size() <= 500 &&
+             data.downloadUrl.matches('^https://.*') &&
+             data.fileSizeMb is number &&
+             data.fileSizeMb >= 0 &&
+             data.fileSizeMb <= 2000 &&
+             (!('apkSha256' in data) || data.apkSha256 == null || (data.apkSha256 is string && data.apkSha256.size() <= 128)) &&
+             data.forceUpdate is bool &&
+             data.publishedBy is string &&
+             data.publishedBy == 'nadimhowladar909@gmail.com' &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'streamingQualityWifi',
+                         'streamingQualityCellular', 'downloadQuality',
+                         'downloadOverWifiOnly', 'equalizerPreset',
+                         'gaplessPlayback', 'darkThemeEnabled',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'photoUrl',
+                         'streamingQualityWifi', 'streamingQualityCellular',
+                         'downloadQuality', 'downloadOverWifiOnly',
+                         'equalizerPreset', 'gaplessPlayback', 'darkThemeEnabled',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'photoUrl',
+                         'streamingQualityWifi', 'streamingQualityCellular',
+                         'downloadQuality', 'downloadOverWifiOnly',
+                         'equalizerPreset', 'gaplessPlayback', 'darkThemeEnabled',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /playlists/{playlistId} {
+        allow get: if isOwner(userId) && isValidId(playlistId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(playlistId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'description', 'coverKey',
+                           'trackIds', 'offlineSaved', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'description', 'coverKey',
+                           'trackIds', 'offlineSaved', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidPlaylist(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(playlistId) &&
+                         isValidPlaylist(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'description', 'coverKey',
+                           'trackIds', 'offlineSaved', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(playlistId);
+      }
+
+      match /liked_tracks/{trackId} {
+        allow get: if isOwner(userId) && isValidId(trackId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(trackId) &&
+                         incoming().trackId == trackId &&
+                         incoming().keys().hasAll([
+                           'userId', 'trackId', 'title', 'artist', 'genre',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'trackId', 'title', 'artist', 'genre',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidLikedTrack(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(trackId) &&
+                         isValidLikedTrack(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().trackId == existing().trackId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'artist', 'genre', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(trackId);
+      }
+
+      match /history/{historyId} {
+        allow get: if isOwner(userId) && isValidId(historyId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(historyId) &&
+                         incoming().trackId == historyId &&
+                         incoming().keys().hasAll([
+                           'userId', 'trackId', 'title', 'artist', 'genre',
+                           'playCount', 'lastPlayedAt', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'trackId', 'title', 'artist', 'genre',
+                           'playCount', 'lastPlayedAt', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidHistoryEntry(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(historyId) &&
+                         isValidHistoryEntry(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().trackId == existing().trackId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'artist', 'genre', 'playCount', 'lastPlayedAt', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(historyId);
+      }
+    }
+
+    match /app_installs/{installId} {
+      allow get, list: if isCreatorAdmin();
+
+      allow create: if isValidId(installId) &&
+                       installId.size() >= 12 &&
+                       incoming().keys().hasAll([
+                         'installId', 'appVersion', 'deviceModel',
+                         'androidSdk', 'signedIn', 'createdAt', 'lastActiveAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'installId', 'appVersion', 'deviceModel',
+                         'androidSdk', 'signedIn', 'createdAt', 'lastActiveAt'
+                       ]) &&
+                       isValidAppInstall(incoming(), installId) &&
+                       existsAfter(/databases/$(database)/documents/app_metrics/soundpulse);
+
+      allow update: if isValidId(installId) &&
+                       installId.size() >= 12 &&
+                       isValidAppInstall(incoming(), installId) &&
+                       incoming().installId == existing().installId &&
+                       incoming().deviceModel == existing().deviceModel &&
+                       incoming().androidSdk == existing().androidSdk &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'appVersion', 'signedIn', 'lastActiveAt'
+                       ]);
+
+      allow delete: if false;
+    }
+
+    match /app_metrics/{metricId} {
+      allow get: if metricId == 'soundpulse';
+      allow list: if false;
+
+      allow create: if metricId == 'soundpulse' &&
+                       incoming().keys().hasAll(['totalInstalls', 'signedInUsers', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['totalInstalls', 'signedInUsers', 'updatedAt']) &&
+                       isValidAppMetrics(incoming()) &&
+                       incoming().totalInstalls == 1 &&
+                       incoming().signedInUsers >= 0 &&
+                       incoming().signedInUsers <= 1;
+
+      allow update: if metricId == 'soundpulse' &&
+                       isValidAppMetrics(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'totalInstalls', 'signedInUsers', 'updatedAt'
+                       ]) &&
+                       (
+                         (incoming().totalInstalls == existing().totalInstalls + 1 &&
+                          incoming().signedInUsers == existing().signedInUsers) ||
+                         (isSignedIn() &&
+                          incoming().signedInUsers == existing().signedInUsers + 1 &&
+                          incoming().totalInstalls == existing().totalInstalls)
+                       );
+
+      allow delete: if false;
+    }
+
+    match /app_releases/{releaseId} {
+      allow get: if releaseId == 'latest' || isCreatorAdmin();
+      allow list: if isCreatorAdmin();
+
+      allow create: if isCreatorAdmin() &&
+                       releaseId == 'latest' &&
+                       incoming().keys().hasAll([
+                         'versionCode', 'versionName', 'changelog', 'downloadUrl',
+                         'fileSizeMb', 'forceUpdate', 'publishedBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'versionCode', 'versionName', 'changelog', 'downloadUrl',
+                         'fileSizeMb', 'apkSha256', 'forceUpdate', 'publishedBy',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAppRelease(incoming());
+
+      allow update: if isCreatorAdmin() &&
+                       releaseId == 'latest' &&
+                       isValidAppRelease(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().versionCode >= existing().versionCode &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'versionCode', 'versionName', 'changelog', 'downloadUrl',
+                         'fileSizeMb', 'apkSha256', 'forceUpdate', 'publishedBy', 'updatedAt'
+                       ]);
+
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "SoundPulse",
+  "description": "Dark-mode music streaming app with background playback, offline playlists, Bluetooth audio routing, personalized AI song recommendations, and synced cross-device Google library.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

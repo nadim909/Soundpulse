@@ -1,0 +1,616 @@
+package com.example.ui.components
+
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.model.LrcParser
+import com.example.model.LyricsCandidate
+import com.example.model.LyricsUiState
+
+@Composable
+fun LiveLyricTickerBar(
+    lyricsState: LyricsUiState,
+    positionMs: Long,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag("live_lyric_ticker_bar")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lyrics,
+                contentDescription = "Synced Lyrics",
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                when (lyricsState) {
+                    is LyricsUiState.Loaded -> {
+                        val lines = lyricsState.result.lines
+                        val activeIdx = LrcParser.activeLineIndex(
+                            lines = lines,
+                            positionMs = positionMs,
+                            offsetMs = lyricsState.result.offsetMs
+                        )
+                        val currentLine = lines.getOrNull(activeIdx)?.text
+                            ?: lines.firstOrNull()?.text
+                            ?: "♪"
+                        val nextLine = lines.getOrNull(activeIdx + 1)?.text
+                        Text(
+                            text = currentLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!nextLine.isNullOrBlank()) {
+                            Text(
+                                text = nextLine,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    is LyricsUiState.Loading -> {
+                        Text(
+                            text = "Identifying song & syncing lyrics...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    is LyricsUiState.NotFound -> {
+                        Text(
+                            text = "Tap to identify song & find lyrics",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    LyricsUiState.Idle -> {
+                        Text(
+                            text = "Lyrics ready when playback starts",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "Lyrics",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+fun SyncedLyricsPanel(
+    lyricsState: LyricsUiState,
+    positionMs: Long,
+    onSeekToTimestamp: (Long) -> Unit,
+    onIdentifySearch: (String) -> Unit,
+    onSelectCandidate: (LyricsCandidate) -> Unit,
+    onAdjustOffset: (Long) -> Unit,
+    onResetOffset: () -> Unit,
+    onRetryAutoIdentify: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    var showIdentifyBar by remember { mutableStateOf(false) }
+    val initialQuery = remember(lyricsState) {
+        when (lyricsState) {
+            is LyricsUiState.Loaded -> "${lyricsState.result.identifiedArtist} ${lyricsState.result.identifiedTitle}".trim()
+            is LyricsUiState.NotFound -> lyricsState.suggestedQuery
+            is LyricsUiState.Loading -> lyricsState.queryLabel
+            LyricsUiState.Idle -> ""
+        }
+    }
+    var searchQuery by remember(initialQuery) { mutableStateOf(initialQuery) }
+
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                searchQuery = spoken
+                onIdentifySearch(spoken)
+            }
+        }
+    }
+
+    val launchVoiceIdentify: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say song title or sing a lyric line")
+        }
+        runCatching { voiceSearchLauncher.launch(intent) }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Top Identified Song & Search / Sync Controls
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                when (lyricsState) {
+                    is LyricsUiState.Loaded -> {
+                        Column {
+                            Text(
+                                text = "${lyricsState.result.identifiedTitle} · ${lyricsState.result.identifiedArtist}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = lyricsState.result.source,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (lyricsState.result.isSynced) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    is LyricsUiState.Loading -> {
+                        Text(
+                            text = "Identifying \"${lyricsState.queryLabel}\"...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    is LyricsUiState.NotFound -> {
+                        Text(
+                            text = "Identify song to load synced lyrics",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            maxLines = 1
+                        )
+                    }
+                    LyricsUiState.Idle -> {
+                        Text(
+                            text = "Lyrics Viewer",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = launchVoiceIdentify,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("lyrics_voice_identify_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = "Identify song by voice",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            IconButton(
+                onClick = { showIdentifyBar = !showIdentifyBar },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("lyrics_toggle_search_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "Search or identify song lyrics",
+                    tint = MaterialTheme.colorScheme.secondary
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = showIdentifyBar || lyricsState is LyricsUiState.NotFound) {
+            Column(modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Song name, artist, or lyric line...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                keyboard?.hide()
+                                onIdentifySearch(searchQuery)
+                            }
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("lyrics_identify_input")
+                    )
+                    Button(
+                        onClick = {
+                            keyboard?.hide()
+                            onIdentifySearch(searchQuery)
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .height(52.dp)
+                            .testTag("lyrics_identify_submit")
+                    ) {
+                        Text("Find", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+
+        when (lyricsState) {
+            is LyricsUiState.Loading -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.secondary)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Identifying song & fetching timed lyrics...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            is LyricsUiState.NotFound -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(22.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = lyricsState.message,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Type the song title or a lyric line above, or tap the mic button to speak it.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            TextButton(onClick = onRetryAutoIdentify) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Retry Auto-Identify")
+                            }
+                        }
+                    }
+                }
+            }
+            LyricsUiState.Idle -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Play any song to view live synced lyrics",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            is LyricsUiState.Loaded -> {
+                val result = lyricsState.result
+                val lines = result.lines
+                val activeIndex = LrcParser.activeLineIndex(
+                    lines = lines,
+                    positionMs = positionMs,
+                    offsetMs = result.offsetMs
+                )
+                val listState = rememberLazyListState()
+
+                LaunchedEffect(activeIndex, result.trackId) {
+                    if (activeIndex >= 0) {
+                        val target = (activeIndex - 2).coerceAtLeast(0)
+                        listState.animateScrollToItem(target)
+                    }
+                }
+
+                // Candidate version selector if multiple matches exist
+                if (result.candidates.size > 1) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(result.candidates, key = { it.id }) { candidate ->
+                            val isSelected = candidate.trackName.equals(result.identifiedTitle, ignoreCase = true) &&
+                                candidate.artistName.equals(result.identifiedArtist, ignoreCase = true) &&
+                                candidate.durationSec == result.durationSec
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectCandidate(candidate) },
+                                label = {
+                                    Text(
+                                        text = "${candidate.artistName.take(14)} (${formatDuration(candidate.durationSec)})",
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Sync Timing Offset Adjuster bar
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Sync,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val secOffset = result.offsetMs / 1000f
+                        val sign = if (secOffset > 0.01f) "+" else ""
+                        Text(
+                            text = "Sync: $sign${"%.1f".format(secOffset)}s",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TextButton(onClick = { onAdjustOffset(-500L) }) {
+                            Text("-0.5s", maxLines = 1, softWrap = false)
+                        }
+                        if (result.offsetMs != 0L) {
+                            TextButton(onClick = onResetOffset) {
+                                Text("Reset", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        TextButton(onClick = { onAdjustOffset(500L) }) {
+                            Text("+0.5s", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+
+                // Auto-scrolling Karaoke Lyrics List
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.75f),
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("synced_lyrics_list")
+                    ) {
+                        itemsIndexed(lines, key = { idx, line -> "${idx}_${line.timestampMs}" }) { index, line ->
+                            val isActive = index == activeIndex
+                            val isPast = activeIndex >= 0 && index < activeIndex
+
+                            val textColor by animateColorAsState(
+                                targetValue = when {
+                                    isActive -> MaterialTheme.colorScheme.onSurface
+                                    isPast -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                                },
+                                animationSpec = tween(220),
+                                label = "lyricColor"
+                            )
+                            val scale by animateFloatAsState(
+                                targetValue = if (isActive) 1.03f else 1.0f,
+                                animationSpec = tween(220),
+                                label = "lyricScale"
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .then(
+                                        if (isActive) {
+                                            Modifier.background(
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                                                    )
+                                                )
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .clickable {
+                                        val seekTarget = (line.timestampMs - result.offsetMs).coerceAtLeast(0L)
+                                        onSeekToTimestamp(seekTarget)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = formatMillis(line.timestampMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.width(42.dp)
+                                    )
+                                    Text(
+                                        text = line.text,
+                                        style = if (isActive) {
+                                            MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                        } else {
+                                            MaterialTheme.typography.bodyLarge
+                                        },
+                                        color = textColor,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .graphicsLayer {
+                                                scaleX = scale
+                                                scaleY = scale
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

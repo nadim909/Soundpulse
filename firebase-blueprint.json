@@ -1,0 +1,397 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Synced user preferences, audio quality settings, and profile metadata.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name"
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional user email address"
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional avatar URL"
+        },
+        "streamingQualityWifi": {
+          "type": "string",
+          "enum": ["LOW", "NORMAL", "HIGH", "HIFI"],
+          "description": "Preferred audio bitrate quality on Wi-Fi"
+        },
+        "streamingQualityCellular": {
+          "type": "string",
+          "enum": ["LOW", "NORMAL", "HIGH", "HIFI"],
+          "description": "Preferred audio bitrate quality on Cellular"
+        },
+        "downloadQuality": {
+          "type": "string",
+          "enum": ["NORMAL", "HIGH", "HIFI"],
+          "description": "Audio quality for offline downloads"
+        },
+        "downloadOverWifiOnly": {
+          "type": "boolean",
+          "description": "Whether offline downloads require Wi-Fi"
+        },
+        "equalizerPreset": {
+          "type": "string",
+          "enum": ["FLAT", "BASS_BOOST", "VOCAL", "STUDIO_HIFI", "LATE_NIGHT", "CUSTOM"],
+          "description": "Active DSP equalizer preset"
+        },
+        "gaplessPlayback": {
+          "type": "boolean",
+          "description": "Whether gapless audio transitions are enabled"
+        },
+        "darkThemeEnabled": {
+          "type": "boolean",
+          "description": "Dark mode UI preference"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "streamingQualityWifi",
+        "streamingQualityCellular",
+        "downloadQuality",
+        "downloadOverWifiOnly",
+        "equalizerPreset",
+        "gaplessPlayback",
+        "darkThemeEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Playlist": {
+      "title": "Playlist",
+      "description": "User playlist synced across devices via Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Playlist name"
+        },
+        "description": {
+          "type": "string",
+          "description": "Playlist description"
+        },
+        "coverKey": {
+          "type": "string",
+          "description": "Key for playlist artwork"
+        },
+        "trackIds": {
+          "type": "array",
+          "description": "Ordered list of track IDs in playlist"
+        },
+        "offlineSaved": {
+          "type": "boolean",
+          "description": "Whether this playlist is marked for offline playback"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "description",
+        "coverKey",
+        "trackIds",
+        "offlineSaved",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LikedTrack": {
+      "title": "LikedTrack",
+      "description": "A track favorited by the user and synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID"
+        },
+        "trackId": {
+          "type": "string",
+          "description": "Catalog track ID"
+        },
+        "title": {
+          "type": "string",
+          "description": "Track title"
+        },
+        "artist": {
+          "type": "string",
+          "description": "Track artist"
+        },
+        "genre": {
+          "type": "string",
+          "description": "Track genre"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when liked"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated"
+        }
+      },
+      "required": [
+        "userId",
+        "trackId",
+        "title",
+        "artist",
+        "genre",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ListeningHistory": {
+      "title": "ListeningHistory",
+      "description": "Aggregated listening history per track for personalized recommendations.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID"
+        },
+        "trackId": {
+          "type": "string",
+          "description": "Catalog track ID"
+        },
+        "title": {
+          "type": "string",
+          "description": "Track title"
+        },
+        "artist": {
+          "type": "string",
+          "description": "Track artist"
+        },
+        "genre": {
+          "type": "string",
+          "description": "Track genre"
+        },
+        "playCount": {
+          "type": "integer",
+          "description": "Number of times played"
+        },
+        "lastPlayedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of most recent play"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when first played"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated"
+        }
+      },
+      "required": [
+        "userId",
+        "trackId",
+        "title",
+        "artist",
+        "genre",
+        "playCount",
+        "lastPlayedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppInstall": {
+      "title": "AppInstall",
+      "description": "Anonymous unique app installation telemetry for install counting and creator analytics (no PII).",
+      "type": "object",
+      "properties": {
+        "installId": {
+          "type": "string",
+          "description": "Persistent UUID generated once per app install"
+        },
+        "appVersion": {
+          "type": "string",
+          "description": "Installed application version name"
+        },
+        "deviceModel": {
+          "type": "string",
+          "description": "Sanitized device manufacturer and model label"
+        },
+        "androidSdk": {
+          "type": "integer",
+          "description": "Android SDK API level"
+        },
+        "signedIn": {
+          "type": "boolean",
+          "description": "Whether this install has connected a cloud sync account"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when install was first registered (FieldValue.serverTimestamp())"
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of most recent app session (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "installId",
+        "appVersion",
+        "deviceModel",
+        "androidSdk",
+        "signedIn",
+        "createdAt",
+        "lastActiveAt"
+      ]
+    },
+    "AppMetrics": {
+      "title": "AppMetrics",
+      "description": "Global aggregate install and cloud user counters for SoundPulse.",
+      "type": "object",
+      "properties": {
+        "totalInstalls": {
+          "type": "integer",
+          "description": "Total unique device installations counted"
+        },
+        "signedInUsers": {
+          "type": "integer",
+          "description": "Total unique Google-authenticated cloud profiles registered"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest counter update (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "totalInstalls",
+        "signedInUsers",
+        "updatedAt"
+      ]
+    },
+    "AppRelease": {
+      "title": "AppRelease",
+      "description": "Published SoundPulse APK release metadata for in-app update notifications and downloads.",
+      "type": "object",
+      "properties": {
+        "versionCode": {
+          "type": "integer",
+          "description": "Monotonic integer build version code"
+        },
+        "versionName": {
+          "type": "string",
+          "description": "Human-readable version name (e.g. 1.2)"
+        },
+        "changelog": {
+          "type": "string",
+          "description": "Release notes describing what changed in this update"
+        },
+        "downloadUrl": {
+          "type": "string",
+          "description": "HTTPS download URL for the APK or release page"
+        },
+        "fileSizeMb": {
+          "type": "number",
+          "description": "APK file size in megabytes"
+        },
+        "apkSha256": {
+          "type": "string",
+          "description": "Optional SHA-256 fingerprint or file digest"
+        },
+        "forceUpdate": {
+          "type": "boolean",
+          "description": "Whether update prompt should emphasize immediate update"
+        },
+        "publishedBy": {
+          "type": "string",
+          "description": "Verified owner email who published the release"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when release doc was first created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when release doc was updated"
+        }
+      },
+      "required": [
+        "versionCode",
+        "versionName",
+        "changelog",
+        "downloadUrl",
+        "fileSizeMb",
+        "forceUpdate",
+        "publishedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Synced user profile and audio settings."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/Playlist" },
+      "description": "User-owned playlists synced across devices."
+    },
+    "/users/{userId}/liked_tracks/{trackId}": {
+      "schema": { "$ref": "#/entities/LikedTrack" },
+      "description": "User's liked songs synced across devices."
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/ListeningHistory" },
+      "description": "User's listening history used for personalized recommendations."
+    },
+    "/app_installs/{installId}": {
+      "schema": { "$ref": "#/entities/AppInstall" },
+      "description": "Anonymous unique app installation records for install counting and creator dashboard."
+    },
+    "/app_metrics/{metricId}": {
+      "schema": { "$ref": "#/entities/AppMetrics" },
+      "description": "Global non-PII install and active cloud account counters (document id: soundpulse)."
+    },
+    "/app_releases/{releaseId}": {
+      "schema": { "$ref": "#/entities/AppRelease" },
+      "description": "Latest published app update metadata readable by users and writable only by creator owner."
+    }
+  }
+}
