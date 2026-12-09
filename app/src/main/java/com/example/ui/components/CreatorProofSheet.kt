@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -85,6 +87,10 @@ fun CreatorProofSheet(
     installRecords: List<AppInstallRecord>,
     latestRelease: AppReleaseInfo?,
     isPublishingRelease: Boolean,
+    isOwnerSigningIn: Boolean = false,
+    ownerSignInError: String? = null,
+    onConnectOwnerGoogleClick: () -> Unit = {},
+    onOwnerSignOutClick: () -> Unit = {},
     onPublishRelease: (
         versionCode: Long,
         versionName: String,
@@ -333,7 +339,75 @@ fun CreatorProofSheet(
                             )
                         }
 
-                        if (latestRelease != null) {
+                        if (!certificateInfo.isFirebaseConfigured || !certificateInfo.isOwnerGoogleSignedIn) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(12.dp)
+                                ) {
+                                    Text(
+                                        text = if (!certificateInfo.isFirebaseConfigured) {
+                                            "Firebase is not configured in this APK build. Add app/google-services.json & debug.keystore.base64 (or GitHub Secrets) so user counts and updates sync with Firebase."
+                                        } else if (!certificateInfo.signedInEmail.isNullOrBlank()) {
+                                            "Signed in as ${certificateInfo.signedInEmail}. Sign in with ${certificateInfo.creatorEmail} to publish updates and view live device logs."
+                                        } else {
+                                            "Connect your Owner Google account (${certificateInfo.creatorEmail}) so Firebase allows reading device logs and publishing updates."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    if (!ownerSignInError.isNullOrBlank()) {
+                                        Text(
+                                            text = ownerSignInError,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    if (certificateInfo.isFirebaseConfigured) {
+                                        Button(
+                                            onClick = onConnectOwnerGoogleClick,
+                                            enabled = !isOwnerSigningIn,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("creator_sheet_connect_google_button")
+                                        ) {
+                                            if (isOwnerSigningIn) {
+                                                CircularProgressIndicator(
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text("Connecting...")
+                                            } else {
+                                                Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text("Connect Owner Google")
+                                            }
+                                        }
+                                        if (!certificateInfo.signedInEmail.isNullOrBlank()) {
+                                            OutlinedButton(
+                                                onClick = onOwnerSignOutClick,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text("Switch Google Account")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (latestRelease != null) {
                             Surface(
                                 color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
                                 shape = RoundedCornerShape(12.dp),
@@ -482,6 +556,8 @@ fun CreatorProofSheet(
                                 }
                             },
                             enabled = !isPublishingRelease &&
+                                certificateInfo.isFirebaseConfigured &&
+                                certificateInfo.isOwnerGoogleSignedIn &&
                                 releaseVersionCodeText.isNotBlank() &&
                                 releaseVersionNameText.isNotBlank() &&
                                 releaseDownloadUrl.isNotBlank(),
@@ -598,7 +674,14 @@ fun CreatorProofSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Install logs will appear here as devices open SoundPulse.",
+                            text = when {
+                                !certificateInfo.isFirebaseConfigured ->
+                                    "Firebase is not configured in this build. Add app/google-services.json & SHA certificates to view live device installs."
+                                !certificateInfo.isOwnerGoogleSignedIn ->
+                                    "Connect Owner Google Account (${certificateInfo.creatorEmail}) above to load per-device install logs."
+                                else ->
+                                    "Install logs will appear here as devices open SoundPulse."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(14.dp)

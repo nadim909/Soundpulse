@@ -93,9 +93,13 @@ import com.example.data.remote.AppTelemetryRepository
 import com.example.data.remote.LyricsRepository
 import com.example.data.remote.OnlineMusicRepository
 import com.example.data.remote.SyncedLibraryRepository
+import androidx.credentials.CredentialManager
+import com.example.firebase.SoundPulseAnalytics
 import com.example.firebase.authStateFlow
 import com.example.firebase.isFirebaseInitialized
+import com.example.firebase.onGoogleSignInClicked
 import com.example.firebase.safeFirebaseAuth
+import com.example.firebase.signOut
 import com.example.media.AudioOutputManager
 import com.example.media.PlaybackController
 import com.example.media.YouTubeEmbeddedPlayerHolder
@@ -278,6 +282,57 @@ private fun SoundPulseApp(user: FirebaseUser?) {
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val coroutineScope = rememberCoroutineScope()
+    var isOwnerSigningIn by remember { mutableStateOf(false) }
+    var ownerSignInError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        if (isFirebaseInitialized(context)) {
+            SoundPulseAnalytics.logAppOpen()
+        }
+    }
+    LaunchedEffect(user?.uid) {
+        if (isFirebaseInitialized(context)) {
+            SoundPulseAnalytics.setSignedInUser(user?.uid)
+        }
+    }
+
+    val onConnectOwnerGoogleClick: () -> Unit = {
+        ownerSignInError = null
+        isOwnerSigningIn = true
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = {
+                isOwnerSigningIn = false
+                ownerSignInError = null
+                SoundPulseAnalytics.logGoogleSignIn("google")
+                viewModel.showMessage("Owner Google account connected")
+            },
+            onAuthError = { err ->
+                isOwnerSigningIn = false
+                ownerSignInError = err
+                viewModel.showMessage(err)
+            },
+            scope = coroutineScope,
+            onAuthCancelled = {
+                isOwnerSigningIn = false
+            }
+        )
+    }
+
+    val onOwnerSignOutClick: () -> Unit = {
+        ownerSignInError = null
+        signOut(
+            credentialManager = credentialManager,
+            scope = coroutineScope,
+            onSignOutComplete = {
+                viewModel.showMessage("Owner Google account disconnected")
+            }
+        )
+    }
+
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage
         if (msg != null) {
@@ -783,6 +838,8 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                                     certificateInfo = certificateInfo,
                                     appMetrics = appMetrics,
                                     availableUpdate = availableUpdate,
+                                    isOwnerSigningIn = isOwnerSigningIn,
+                                    ownerSignInError = ownerSignInError,
                                     onBackClick = { navController.popBackStack() },
                                     onVersionTap = viewModel::onVersionRowTapped,
                                     onToggleDeveloperMode = viewModel::setDeveloperModeEnabled,
@@ -794,6 +851,9 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                                         }
                                     },
                                     onRequestOwnerUnlock = viewModel::requestDeveloperPasscodePrompt,
+                                    onConnectOwnerGoogleClick = onConnectOwnerGoogleClick,
+                                    onOwnerSignOutClick = onOwnerSignOutClick,
+                                    onCopyMessage = viewModel::showMessage,
                                     onDownloadUpdate = handleDownloadUpdate,
                                     onScanPhoneMusic = onScanPhoneMusic,
                                     onImportLocalAudioClick = {
@@ -989,6 +1049,10 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                 installRecords = creatorInstallRecords,
                 latestRelease = latestRelease,
                 isPublishingRelease = isPublishingRelease,
+                isOwnerSigningIn = isOwnerSigningIn,
+                ownerSignInError = ownerSignInError,
+                onConnectOwnerGoogleClick = onConnectOwnerGoogleClick,
+                onOwnerSignOutClick = onOwnerSignOutClick,
                 onPublishRelease = viewModel::publishAppRelease,
                 onCopyProof = { msg -> viewModel.showMessage(msg) },
                 onDismiss = { showCreatorProofSheet = false }

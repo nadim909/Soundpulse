@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import com.example.BuildConfig
 import com.example.R
+import com.example.firebase.isFirebaseInitialized
 import java.security.MessageDigest
 
 data class CreatorCertificateInfo(
@@ -20,7 +21,10 @@ data class CreatorCertificateInfo(
     val signingSha256: String,
     val signingSha1: String,
     val installId: String,
-    val isOwnerVerified: Boolean
+    val isOwnerVerified: Boolean,
+    val isFirebaseConfigured: Boolean = false,
+    val signedInEmail: String? = null,
+    val isOwnerGoogleSignedIn: Boolean = false
 ) {
     fun toCopyableProofText(totalInstalls: Long, signedInUsers: Long): String = buildString {
         appendLine("SoundPulse Official Creator Proof")
@@ -34,6 +38,8 @@ data class CreatorCertificateInfo(
         if (installId.isNotBlank()) {
             appendLine("Device Install ID: $installId")
         }
+        appendLine("Firebase Connected: $isFirebaseConfigured")
+        appendLine("Owner Google Verified: $isOwnerGoogleSignedIn")
         appendLine("Live Total Installs: $totalInstalls")
         appendLine("Cloud Synced Users: $signedInUsers")
         appendLine(copyrightNotice)
@@ -69,6 +75,7 @@ object CreatorIdentity {
     ): CreatorCertificateInfo {
         val (sha256, sha1, versionCode) = extractPackageVerification(context)
         val appName = runCatching { context.getString(R.string.app_name) }.getOrDefault("SoundPulse")
+        val ownerGoogleSignedIn = isCreatorEmail(signedInEmail, isEmailVerified)
         return CreatorCertificateInfo(
             creatorName = CREATOR_NAME,
             creatorEmail = CREATOR_EMAIL,
@@ -81,7 +88,10 @@ object CreatorIdentity {
             signingSha256 = sha256,
             signingSha1 = sha1,
             installId = installId,
-            isOwnerVerified = ownerUnlockedByPasscode || isCreatorEmail(signedInEmail, isEmailVerified)
+            isOwnerVerified = ownerUnlockedByPasscode || ownerGoogleSignedIn,
+            isFirebaseConfigured = isFirebaseInitialized(context),
+            signedInEmail = signedInEmail,
+            isOwnerGoogleSignedIn = ownerGoogleSignedIn
         )
     }
 

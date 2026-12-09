@@ -22,10 +22,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DeveloperMode
@@ -36,6 +40,7 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -79,8 +84,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -872,11 +880,17 @@ internal fun HeadsetBluetoothTopicPage(
 internal fun DeveloperTopicPage(
     certificateInfo: CreatorCertificateInfo,
     appMetrics: AppMetricsSummary,
+    isOwnerSigningIn: Boolean = false,
+    ownerSignInError: String? = null,
     onToggleDeveloperMode: (Boolean) -> Unit,
     onOpenCreatorProof: () -> Unit,
-    onRequestOwnerUnlock: () -> Unit = {}
+    onRequestOwnerUnlock: () -> Unit = {},
+    onConnectOwnerGoogleClick: () -> Unit = {},
+    onOwnerSignOutClick: () -> Unit = {},
+    onCopyMessage: (String) -> Unit = {}
 ) {
     val isBangla = LocalAppStrings.current.isBangla
+    val clipboard = LocalClipboardManager.current
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         shape = RoundedCornerShape(20.dp),
@@ -962,6 +976,206 @@ internal fun DeveloperTopicPage(
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (certificateInfo.isFirebaseConfigured) {
+                                    Icons.Rounded.CloudDone
+                                } else {
+                                    Icons.Rounded.CloudOff
+                                },
+                                contentDescription = null,
+                                tint = if (certificateInfo.isFirebaseConfigured) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (certificateInfo.isFirebaseConfigured) {
+                                        if (isBangla) "Firebase ক্লাউড যুক্ত আছে" else "Firebase Cloud Connected"
+                                    } else {
+                                        if (isBangla) {
+                                            "Firebase কনফিগ পাওয়া যায়নি"
+                                        } else {
+                                            "Firebase Config Missing in Build"
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (certificateInfo.isFirebaseConfigured) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.error
+                                    }
+                                )
+                                Text(
+                                    text = if (certificateInfo.isFirebaseConfigured) {
+                                        if (isBangla) {
+                                            "ইউজার কাউন্ট, Analytics ও আপডেট সিঙ্ক সক্রিয়।"
+                                        } else {
+                                            "User telemetry, Analytics & release sync active."
+                                        }
+                                    } else {
+                                        if (isBangla) {
+                                            "GitHub থেকে বিল্ড করা হলে app/google-services.json ও debug.keystore.base64 (বা GitHub Secrets) যোগ করতে হবে।"
+                                        } else {
+                                            "GitHub builds need app/google-services.json & debug.keystore.base64 (or GitHub Secrets) for live stats & updates."
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.AccountCircle,
+                                contentDescription = null,
+                                tint = if (certificateInfo.isOwnerGoogleSignedIn) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = when {
+                                        certificateInfo.isOwnerGoogleSignedIn ->
+                                            if (isBangla) {
+                                                "ওনার গুগল অ্যাকাউন্ট যুক্ত: ${certificateInfo.creatorEmail}"
+                                            } else {
+                                                "Owner Google Connected: ${certificateInfo.creatorEmail}"
+                                            }
+                                        !certificateInfo.signedInEmail.isNullOrBlank() ->
+                                            if (isBangla) {
+                                                "ভিন্ন অ্যাকাউন্ট লগইন আছে: ${certificateInfo.signedInEmail}"
+                                            } else {
+                                                "Signed in as ${certificateInfo.signedInEmail}"
+                                            }
+                                        else ->
+                                            if (isBangla) {
+                                                "ওনার গুগল অ্যাকাউন্ট কানেক্ট করা নেই"
+                                            } else {
+                                                "Owner Google Not Connected"
+                                            }
+                                    },
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                if (!certificateInfo.isOwnerGoogleSignedIn) {
+                                    Text(
+                                        text = if (isBangla) {
+                                            "ইউজার লিস্ট দেখতে এবং সবাইকে আপডেট পাঠাতে ${certificateInfo.creatorEmail} দিয়ে গুগল লগইন করুন।"
+                                        } else {
+                                            "Sign in with ${certificateInfo.creatorEmail} to view device install logs and publish updates."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!ownerSignInError.isNullOrBlank()) {
+                            Text(
+                                text = ownerSignInError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        if (certificateInfo.isFirebaseConfigured && !certificateInfo.isOwnerGoogleSignedIn) {
+                            Button(
+                                onClick = onConnectOwnerGoogleClick,
+                                enabled = !isOwnerSigningIn,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("connect_owner_google_button")
+                            ) {
+                                if (isOwnerSigningIn) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(if (isBangla) "কানেক্ট হচ্ছে..." else "Connecting...")
+                                } else {
+                                    Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        if (isBangla) {
+                                            "ওনার গুগল অ্যাকাউন্ট কানেক্ট করুন"
+                                        } else {
+                                            "Connect Owner Google Account"
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!certificateInfo.signedInEmail.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = onOwnerSignOutClick,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("owner_google_sign_out_button")
+                            ) {
+                                Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(if (isBangla) "গুগল অ্যাকাউন্ট ডিসকানেক্ট" else "Disconnect Google Account")
+                            }
+                        }
+
+                        Text(
+                            text = "SHA-1: ${certificateInfo.signingSha1}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val text = "Package: ${certificateInfo.applicationId}\nSHA-1: ${certificateInfo.signingSha1}\nSHA-256: ${certificateInfo.signingSha256}"
+                                clipboard.setText(AnnotatedString(text))
+                                onCopyMessage(
+                                    if (isBangla) {
+                                        "SHA-1 ও SHA-256 কপি হয়েছে"
+                                    } else {
+                                        "APK SHA-1 & SHA-256 copied"
+                                    }
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("copy_apk_sha_button")
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (isBangla) "SHA-1 ও SHA-256 কপি করুন" else "Copy APK SHA-1 & SHA-256")
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(
                     onClick = onOpenCreatorProof,
@@ -1281,17 +1495,6 @@ internal fun AboutVersionTopicPage(
                             text = certificateInfo.copyrightNotice,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        val strings = LocalAppStrings.current
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (strings.isBangla) {
-                                "ডেভেলপার ও ওনার কনসোল আনলক করতে এখানে ৭ বার ট্যাপ করুন"
-                            } else {
-                                "Tap here 7 times to unlock Developer & Owner Console"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
                         )
                     }
                 }

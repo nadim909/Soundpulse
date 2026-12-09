@@ -149,11 +149,16 @@ fun AudioSettingsScreen(
     certificateInfo: CreatorCertificateInfo,
     appMetrics: AppMetricsSummary,
     availableUpdate: AppReleaseInfo?,
+    isOwnerSigningIn: Boolean = false,
+    ownerSignInError: String? = null,
     onBackClick: () -> Unit,
     onVersionTap: () -> Unit,
     onToggleDeveloperMode: (Boolean) -> Unit,
     onOpenCreatorProof: () -> Unit,
     onRequestOwnerUnlock: () -> Unit = {},
+    onConnectOwnerGoogleClick: () -> Unit = {},
+    onOwnerSignOutClick: () -> Unit = {},
+    onCopyMessage: (String) -> Unit = {},
     onDownloadUpdate: (AppReleaseInfo) -> Unit,
     onScanPhoneMusic: () -> Unit,
     onImportLocalAudioClick: () -> Unit,
@@ -415,6 +420,8 @@ fun AudioSettingsScreen(
                                 DeveloperTopicPage(
                                     certificateInfo = certificateInfo,
                                     appMetrics = appMetrics,
+                                    isOwnerSigningIn = isOwnerSigningIn,
+                                    ownerSignInError = ownerSignInError,
                                     onToggleDeveloperMode = { enabled ->
                                         onToggleDeveloperMode(enabled)
                                         if (!enabled) {
@@ -422,7 +429,10 @@ fun AudioSettingsScreen(
                                         }
                                     },
                                     onOpenCreatorProof = onOpenCreatorProof,
-                                    onRequestOwnerUnlock = onRequestOwnerUnlock
+                                    onRequestOwnerUnlock = onRequestOwnerUnlock,
+                                    onConnectOwnerGoogleClick = onConnectOwnerGoogleClick,
+                                    onOwnerSignOutClick = onOwnerSignOutClick,
+                                    onCopyMessage = onCopyMessage
                                 )
                             }
                             SettingsTopic.PRIVACY_POLICY -> {
