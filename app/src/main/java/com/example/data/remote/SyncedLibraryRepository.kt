@@ -4,6 +4,8 @@ import android.content.Context
 import com.example.R
 import com.example.firebase.OperationType
 import com.example.firebase.handleFirestoreError
+import com.example.firebase.isFirebaseInitialized
+import com.example.firebase.safeFirebaseAuth
 import com.example.model.DownloadQuality
 import com.example.model.EqualizerPreset
 import com.example.model.LikedTrack
@@ -12,9 +14,7 @@ import com.example.model.StreamQuality
 import com.example.model.SyncedPlaylist
 import com.example.model.Track
 import com.example.model.UserProfile
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -30,27 +30,42 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 class SyncedLibraryRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = if (isFirebaseInitialized(context)) {
+            runCatching {
+                FirebaseFirestore.getInstance(
+                    context.applicationContext.getString(R.string.firestore_database_id)
+                )
+            }.getOrNull()
+        } else {
+            null
+        },
+        auth = safeFirebaseAuth(context)
     )
 
+    private fun requireFirestore(): FirebaseFirestore =
+        db ?: throw IllegalStateException("Firebase Firestore is unavailable in this build.")
+
     private fun requireUserId(expectedUid: String): String {
-        val uid = auth.currentUser?.uid
+        val uid = auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
         check(uid == expectedUid) { "Signed-in user changed; refusing cross-user operation." }
         return uid
     }
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(null)
+            return@flow
+        }
         val uid = requireUserId(userId)
         val path = "users/$uid"
         emitAll(
-            db.collection("users").document(uid)
+            firestore.collection("users").document(uid)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObject(
@@ -66,10 +81,15 @@ class SyncedLibraryRepository(
     }
 
     fun observePlaylists(userId: String): Flow<List<SyncedPlaylist>> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val uid = requireUserId(userId)
         val path = "users/$uid/playlists"
         emitAll(
-            db.collection("users").document(uid).collection("playlists")
+            firestore.collection("users").document(uid).collection("playlists")
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -85,10 +105,15 @@ class SyncedLibraryRepository(
     }
 
     fun observeLikedTracks(userId: String): Flow<List<LikedTrack>> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val uid = requireUserId(userId)
         val path = "users/$uid/liked_tracks"
         emitAll(
-            db.collection("users").document(uid).collection("liked_tracks")
+            firestore.collection("users").document(uid).collection("liked_tracks")
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -104,10 +129,15 @@ class SyncedLibraryRepository(
     }
 
     fun observeListeningHistory(userId: String): Flow<List<ListeningHistoryEntry>> = flow {
+        val firestore = db
+        if (firestore == null) {
+            emit(emptyList())
+            return@flow
+        }
         val uid = requireUserId(userId)
         val path = "users/$uid/history"
         emitAll(
-            db.collection("users").document(uid).collection("history")
+            firestore.collection("users").document(uid).collection("history")
                 .orderBy("lastPlayedAt", Query.Direction.DESCENDING)
                 .snapshots()
                 .map { snapshot ->
@@ -131,8 +161,9 @@ class SyncedLibraryRepository(
     ): Result<Boolean> {
         val path = "users/$userId"
         return try {
+            val firestore = requireFirestore()
             val uid = requireUserId(userId)
-            val docRef = db.collection("users").document(uid)
+            val docRef = firestore.collection("users").document(uid)
             val existing = docRef.get().await()
             val safeName = displayName.trim().take(100).ifBlank { "SoundPulse Listener" }
             var createdNew = false
@@ -178,6 +209,7 @@ class SyncedLibraryRepository(
     ): Result<Unit> {
         val path = "users/$userId"
         return try {
+            val firestore = requireFirestore()
             val uid = requireUserId(userId)
             val updates = buildMap<String, Any> {
                 wifiQuality?.let { put("streamingQualityWifi", it.name) }
@@ -189,7 +221,7 @@ class SyncedLibraryRepository(
                 darkThemeEnabled?.let { put("darkThemeEnabled", it) }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
-            db.collection("users").document(uid).update(updates).await()
+            firestore.collection("users").document(uid).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -208,13 +240,14 @@ class SyncedLibraryRepository(
     ): Result<String> {
         var docPath = "users/$userId/playlists"
         return try {
+            val firestore = requireFirestore()
             val uid = requireUserId(userId)
             val cleanName = name.trim().take(80)
             require(cleanName.isNotEmpty()) { "Playlist name cannot be empty." }
             val cleanDesc = description.trim().take(240)
             val cleanTracks = initialTrackIds.distinct().take(200)
 
-            val docRef = db.collection("users").document(uid).collection("playlists").document()
+            val docRef = firestore.collection("users").document(uid).collection("playlists").document()
             docPath = docRef.path
             val payload = mapOf(
                 "userId" to uid,
@@ -243,10 +276,11 @@ class SyncedLibraryRepository(
     ): Result<Unit> {
         val docPath = "users/$userId/playlists/$playlistId"
         return try {
+            val firestore = requireFirestore()
             val uid = requireUserId(userId)
             require(playlistId.isNotBlank()) { "Playlist ID required" }
             val bounded = trackIds.distinct().take(200)
-            db.collection("users").document(uid).collection("playlists").document(playlistId)
+            firestore.collection("users").document(uid).collection("playlists").document(playlistId)
                 .update(
                     mapOf(
                         "trackIds" to bounded,
@@ -269,9 +303,10 @@ class SyncedLibraryRepository(
     ): Result<Unit> {
         val docPath = "users/$userId/playlists/$playlistId"
         return try {
+            val firestore = requireFirestore()
             val uid = requireUserId(userId)
             require(playlistId.isNotBlank()) { "Playlist ID required" }
-            db.collection("users").document(uid).collection("playlists").document(playlistId)
+            firestore.collection("users").document(uid).collection("playlists").document(playlistId)
                 .update(
                     mapOf(
                         "offlineSaved" to offlineSaved,
@@ -290,9 +325,10 @@ class SyncedLibraryRepository(
     suspend fun deletePlaylist(userId: String, playlistId: String): Result<Unit> {
         val docPath = "users/$userId/playlists/$playlistId"
         return try {
+            val firestore = requireFirestore()
             val uid = requireUserId(userId)
             require(playlistId.isNotBlank()) { "Playlist ID required" }
-            db.collection("users").document(uid).collection("playlists").document(playlistId)
+            firestore.collection("users").document(uid).collection("playlists").document(playlistId)
                 .delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -311,8 +347,9 @@ class SyncedLibraryRepository(
         val safeTrackId = sanitizeDocId(track.id)
         val docPath = "users/$userId/liked_tracks/$safeTrackId"
         return try {
+            val firestore = requireFirestore()
             val uid = requireUserId(userId)
-            val docRef = db.collection("users").document(uid)
+            val docRef = firestore.collection("users").document(uid)
                 .collection("liked_tracks").document(safeTrackId)
 
             if (currentlyLiked) {
@@ -342,8 +379,9 @@ class SyncedLibraryRepository(
         val safeTrackId = sanitizeDocId(track.id)
         val docPath = "users/$userId/history/$safeTrackId"
         return try {
+            val firestore = requireFirestore()
             val uid = requireUserId(userId)
-            val docRef = db.collection("users").document(uid)
+            val docRef = firestore.collection("users").document(uid)
                 .collection("history").document(safeTrackId)
 
             val existing = docRef.get().await()
@@ -397,7 +435,7 @@ class SyncedLibraryRepository(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) return
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+        if (exceptionToLog != null && auth?.currentUser?.uid == uid) {
             handleFirestoreError(exceptionToLog, operationType, path)
         }
     }

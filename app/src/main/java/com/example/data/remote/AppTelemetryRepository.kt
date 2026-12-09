@@ -9,12 +9,12 @@ import com.example.data.CreatorIdentity
 import com.example.data.local.AudioPreferencesDataStore
 import com.example.firebase.OperationType
 import com.example.firebase.handleFirestoreError
+import com.example.firebase.isFirebaseInitialized
+import com.example.firebase.safeFirebaseAuth
 import com.example.model.AppInstallRecord
 import com.example.model.AppMetricsSummary
 import com.example.model.AppReleaseInfo
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -26,25 +26,35 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 class AppTelemetryRepository(
-    private val db: FirebaseFirestore,
+    private val db: FirebaseFirestore?,
     private val prefsDataStore: AudioPreferencesDataStore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth? = null
 ) {
     constructor(context: Context, prefsDataStore: AudioPreferencesDataStore) : this(
-        db = FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        ),
-        prefsDataStore = prefsDataStore
+        db = if (isFirebaseInitialized(context)) {
+            runCatching {
+                FirebaseFirestore.getInstance(
+                    context.applicationContext.getString(R.string.firestore_database_id)
+                )
+            }.getOrNull()
+        } else {
+            null
+        },
+        prefsDataStore = prefsDataStore,
+        auth = safeFirebaseAuth(context)
     )
 
-    fun observeGlobalMetrics(): Flow<AppMetricsSummary> = db
-        .collection(COLLECTION_METRICS)
-        .document(DOC_SOUNDPULSE)
-        .snapshots()
+    fun observeGlobalMetrics(): Flow<AppMetricsSummary> {
+        val firestore = db ?: return flowOf(AppMetricsSummary())
+        return firestore
+            .collection(COLLECTION_METRICS)
+            .document(DOC_SOUNDPULSE)
+            .snapshots()
         .map { snapshot ->
             if (!snapshot.exists()) {
                 AppMetricsSummary()
@@ -67,15 +77,17 @@ class AppTelemetryRepository(
             handleFirestoreError(firestoreError ?: error, OperationType.GET, PATH_METRICS)
             emit(AppMetricsSummary())
         }
+    }
 
     fun observeCreatorInstallRecords(): Flow<List<AppInstallRecord>> = flow {
-        val currentUser = auth.currentUser
-        if (!CreatorIdentity.isCreatorEmail(currentUser?.email, currentUser?.isEmailVerified == true)) {
+        val firestore = db
+        val currentUser = auth?.currentUser
+        if (firestore == null || !CreatorIdentity.isCreatorEmail(currentUser?.email, currentUser?.isEmailVerified == true)) {
             emit(emptyList())
             return@flow
         }
         emitAll(
-            db.collection(COLLECTION_INSTALLS)
+            firestore.collection(COLLECTION_INSTALLS)
                 .orderBy("lastActiveAt", Query.Direction.DESCENDING)
                 .limit(30)
                 .snapshots()
@@ -98,6 +110,7 @@ class AppTelemetryRepository(
 
     suspend fun registerOrHeartbeatInstall(isSignedIn: Boolean): Result<String> {
         val installId = prefsDataStore.getOrCreateInstallId()
+        val firestore = db ?: return Result.success(installId)
         val installPath = "$COLLECTION_INSTALLS/$installId"
         val appVersion = BuildConfig.VERSION_NAME.trim().take(32).ifBlank { "1.0" }
         val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
@@ -111,8 +124,8 @@ class AppTelemetryRepository(
         val androidSdk = Build.VERSION.SDK_INT.coerceIn(21, 60)
 
         return try {
-            val installRef = db.collection(COLLECTION_INSTALLS).document(installId)
-            val metricsRef = db.collection(COLLECTION_METRICS).document(DOC_SOUNDPULSE)
+            val installRef = firestore.collection(COLLECTION_INSTALLS).document(installId)
+            val metricsRef = firestore.collection(COLLECTION_METRICS).document(DOC_SOUNDPULSE)
 
             val installPayload = mapOf(
                 "installId" to installId,
@@ -126,7 +139,7 @@ class AppTelemetryRepository(
 
             suspend fun registerNewInstall() {
                 val metricsSnap = metricsRef.get().await()
-                val batch = db.batch()
+                val batch = firestore.batch()
                 batch.set(installRef, installPayload)
                 if (metricsSnap.exists()) {
                     batch.update(
@@ -154,7 +167,7 @@ class AppTelemetryRepository(
                     // Retry once in case another first-ever device created app_metrics/soundpulse concurrently
                     val retrySnap = metricsRef.get().await()
                     if (retrySnap.exists()) {
-                        val retryBatch = db.batch()
+                        val retryBatch = firestore.batch()
                         retryBatch.set(installRef, installPayload)
                         retryBatch.update(
                             metricsRef,
@@ -200,8 +213,9 @@ class AppTelemetryRepository(
     }
 
     suspend fun incrementSignedInUsersCounter(): Result<Unit> {
+        val firestore = db ?: return Result.success(Unit)
         return try {
-            val metricsRef = db.collection(COLLECTION_METRICS).document(DOC_SOUNDPULSE)
+            val metricsRef = firestore.collection(COLLECTION_METRICS).document(DOC_SOUNDPULSE)
             val snap = metricsRef.get().await()
             if (snap.exists()) {
                 metricsRef.update(
@@ -229,10 +243,12 @@ class AppTelemetryRepository(
         }
     }
 
-    fun observeLatestRelease(): Flow<AppReleaseInfo?> = db
-        .collection(COLLECTION_RELEASES)
-        .document(DOC_LATEST_RELEASE)
-        .snapshots()
+    fun observeLatestRelease(): Flow<AppReleaseInfo?> {
+        val firestore = db ?: return flowOf(null)
+        return firestore
+            .collection(COLLECTION_RELEASES)
+            .document(DOC_LATEST_RELEASE)
+            .snapshots()
         .map { snapshot ->
             if (!snapshot.exists()) {
                 null
@@ -251,6 +267,7 @@ class AppTelemetryRepository(
             handleFirestoreError(firestoreError ?: error, OperationType.GET, PATH_LATEST_RELEASE)
             emit(null)
         }
+    }
 
     suspend fun publishAppRelease(
         versionCode: Long,
@@ -261,7 +278,9 @@ class AppTelemetryRepository(
         apkSha256: String?,
         forceUpdate: Boolean
     ): Result<Unit> {
-        val user = auth.currentUser
+        val firestore = db
+            ?: return Result.failure(IllegalStateException("Cloud sync is unavailable in this build."))
+        val user = auth?.currentUser
         if (!CreatorIdentity.isCreatorEmail(user?.email, user?.isEmailVerified == true)) {
             return Result.failure(IllegalStateException("Only the verified app owner can publish updates."))
         }
@@ -285,7 +304,7 @@ class AppTelemetryRepository(
         val cleanSha = apkSha256?.trim()?.take(128)?.takeIf { it.isNotEmpty() }
 
         return try {
-            val docRef = db.collection(COLLECTION_RELEASES).document(DOC_LATEST_RELEASE)
+            val docRef = firestore.collection(COLLECTION_RELEASES).document(DOC_LATEST_RELEASE)
             val existing = docRef.get().await()
             if (existing.exists()) {
                 val existingCode = (existing.get("versionCode") as? Number)?.toLong() ?: 0L

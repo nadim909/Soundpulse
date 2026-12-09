@@ -95,7 +95,9 @@ import com.example.data.remote.LyricsRepository
 import com.example.data.remote.OnlineMusicRepository
 import com.example.data.remote.SyncedLibraryRepository
 import com.example.firebase.authStateFlow
+import com.example.firebase.isFirebaseInitialized
 import com.example.firebase.onGoogleSignInClicked
+import com.example.firebase.safeFirebaseAuth
 import com.example.firebase.signOut
 import com.example.media.AudioOutputManager
 import com.example.media.PlaybackController
@@ -125,10 +127,7 @@ import com.example.ui.theme.resolveAppStrings
 import com.example.viewmodel.MusicViewModel
 import com.example.viewmodel.UiState
 import com.example.widget.SoundPulseWidgetProvider
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 
 private const val ROUTE_SETTINGS = "settings"
@@ -159,11 +158,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun SoundPulseRoot() {
-    val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-
-    key(currentUser?.uid ?: "guest") {
-        SoundPulseApp(user = currentUser)
+    val context = LocalContext.current
+    val auth = remember(context) { safeFirebaseAuth(context) }
+    if (auth != null) {
+        val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+        key(currentUser?.uid ?: "guest") {
+            SoundPulseApp(user = currentUser)
+        }
+    } else {
+        SoundPulseApp(user = null)
     }
 }
 
@@ -182,8 +185,15 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val db = if (isFirebaseInitialized(app)) {
+                    runCatching {
+                        val databaseId = app.getString(R.string.firestore_database_id)
+                        FirebaseFirestore.getInstance(databaseId)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                val auth = safeFirebaseAuth(app)
                 val roomDb = SoundPulseDatabase.getInstance(app)
                 val downloadManager = OfflineDownloadManager(app, roomDb.offlineDao())
                 val localGuestRepo = LocalGuestLibraryRepository(roomDb.offlineDao())
@@ -200,8 +210,8 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                     displayName = user?.displayName ?: "Local Listener",
                     email = user?.email,
                     photoUrl = user?.photoUrl?.toString(),
-                    syncedRepo = SyncedLibraryRepository(db),
-                    telemetryRepo = AppTelemetryRepository(db, prefsDataStore),
+                    syncedRepo = SyncedLibraryRepository(db, auth),
+                    telemetryRepo = AppTelemetryRepository(db, prefsDataStore, auth),
                     localGuestRepo = localGuestRepo,
                     deviceAudioScanner = deviceAudioScanner,
                     onlineMusicRepo = OnlineMusicRepository(),
