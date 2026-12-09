@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -111,6 +113,172 @@ import com.example.ui.components.ThemeGalleryRow
 import com.example.ui.components.formatSleepRemaining
 import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.LocalAppStrings
+
+@Composable
+internal fun AccountTopicPage(
+    isSignedIn: Boolean,
+    displayName: String?,
+    email: String?,
+    isFirebaseConfigured: Boolean,
+    isSigningIn: Boolean,
+    signInError: String?,
+    onGoogleSignInClick: () -> Unit,
+    onSignOutClick: () -> Unit
+) {
+    val isBangla = LocalAppStrings.current.isBangla
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.AccountCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isBangla) "অ্যাকাউন্ট ও ক্লাউড সিঙ্ক" else "Account & Cloud Sync",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            }
+
+            if (isSignedIn) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Text(
+                            text = if (isBangla) {
+                                "লগইন করা আছে: ${displayName ?: "Google User"}"
+                            } else {
+                                "Signed in as ${displayName ?: "Google User"}"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        if (!email.isNullOrBlank()) {
+                            Text(
+                                text = email,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = if (isBangla) {
+                                "আপনার প্লেলিস্ট, পছন্দের গান, হিস্ট্রি ও সেটিংস ক্লাউডে সেভ হচ্ছে।"
+                            } else {
+                                "Playlists, liked songs, listening history, and settings sync across your devices."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onSignOutClick,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("account_google_sign_out_button")
+                ) {
+                    Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (isBangla) "সাইন আউট" else "Sign Out")
+                }
+            } else {
+                Text(
+                    text = if (isBangla) {
+                        "লোকাল মোড চালু আছে (অ্যাকাউন্ট ছাড়া)"
+                    } else {
+                        "Using Local Mode (No Account)"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (isBangla) {
+                        "প্লেলিস্ট, পছন্দের গান ও হিস্ট্রি আপনার ফোনে সেভ থাকে। যেকোনো ডিভাইসে সিঙ্ক করতে Google দিয়ে সাইন ইন করুন।"
+                    } else {
+                        "Playlists, liked songs, and listening history are saved locally on this device. Sign in with Google anytime to sync across devices."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (!isFirebaseConfigured) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isBangla) {
+                                "এই বিল্ডে Firebase কনফিগ পাওয়া যায়নি। লোকাল প্লেব্যাক চালু আছে।"
+                            } else {
+                                "Cloud sync is unavailable in this build (Firebase config missing). Local playback remains active."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                if (!signInError.isNullOrBlank()) {
+                    Text(
+                        text = signInError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Button(
+                    onClick = onGoogleSignInClick,
+                    enabled = isFirebaseConfigured && !isSigningIn,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("account_google_sign_in_button")
+                ) {
+                    if (isSigningIn) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (isBangla) "সাইন ইন হচ্ছে..." else "Signing in...")
+                    } else {
+                        Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (isBangla) "Google দিয়ে সাইন ইন করুন" else "Sign in with Google")
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun LanguageTopicPage(
@@ -285,7 +453,7 @@ internal fun WidgetsTopicPage(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("settings_pin_widget_button")
             ) {
                 Icon(Icons.Rounded.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -427,7 +595,7 @@ internal fun AudioTopicPage(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("settings_open_equalizer_button")
             ) {
                 Icon(Icons.Rounded.Equalizer, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -500,7 +668,7 @@ internal fun AudioTopicPage(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("settings_sleep_timer_button")
             ) {
                 Icon(Icons.Rounded.Bedtime, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -733,7 +901,7 @@ internal fun SongLibraryTopicPage(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("scan_phone_music_button")
                     ) {
                         if (isScanningDevice) {
@@ -759,7 +927,7 @@ internal fun SongLibraryTopicPage(
                         onClick = onImportLocalAudioClick,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("settings_import_audio_button")
                     ) {
                         Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -798,7 +966,7 @@ internal fun SongLibraryTopicPage(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -868,7 +1036,7 @@ internal fun HeadsetBluetoothTopicPage(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Text("Manage Bluetooth & Audio Output")
             }
@@ -1106,7 +1274,7 @@ internal fun DeveloperTopicPage(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("connect_owner_google_button")
                             ) {
                                 if (isOwnerSigningIn) {
@@ -1135,14 +1303,15 @@ internal fun DeveloperTopicPage(
                             OutlinedButton(
                                 onClick = onOwnerSignOutClick,
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("owner_google_sign_out_button")
                             ) {
                                 Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(if (isBangla) "গুগল অ্যাকাউন্ট ডিসকানেক্ট" else "Disconnect Google Account")
+                                Text(if (isBangla) "অ্যাকাউন্ট ডিসকানেক্ট" else "Disconnect Google")
                             }
                         }
 
@@ -1164,14 +1333,15 @@ internal fun DeveloperTopicPage(
                                 )
                             },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("copy_apk_sha_button")
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (isBangla) "SHA-1 ও SHA-256 কপি করুন" else "Copy APK SHA-1 & SHA-256")
+                            Text(if (isBangla) "SHA-1 ও SHA-256 কপি" else "Copy SHA-1 & SHA-256")
                         }
                     }
                 }
@@ -1184,18 +1354,19 @@ internal fun DeveloperTopicPage(
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("open_creator_proof_button")
                 ) {
                     Icon(Icons.Rounded.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         if (isBangla) {
-                            "ক্রিয়েটর কনসোল ও আপডেট পাবলিশ"
+                            "ক্রিয়েটর কনসোল খুলুন"
                         } else {
-                            "Creator Console & Publish Update"
+                            "Open Creator Console"
                         }
                     )
                 }
@@ -1232,7 +1403,7 @@ internal fun DeveloperTopicPage(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("unlock_owner_passcode_button")
                         ) {
                             Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))

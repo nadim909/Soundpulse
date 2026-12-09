@@ -1,11 +1,10 @@
 package com.example.data.remote
 
 import android.content.Context
-import com.example.R
 import com.example.firebase.OperationType
 import com.example.firebase.handleFirestoreError
-import com.example.firebase.isFirebaseInitialized
 import com.example.firebase.safeFirebaseAuth
+import com.example.firebase.safeFirebaseFirestore
 import com.example.model.DownloadQuality
 import com.example.model.EqualizerPreset
 import com.example.model.LikedTrack
@@ -34,15 +33,7 @@ class SyncedLibraryRepository(
     private val auth: FirebaseAuth? = null
 ) {
     constructor(context: Context) : this(
-        db = if (isFirebaseInitialized(context)) {
-            runCatching {
-                FirebaseFirestore.getInstance(
-                    context.applicationContext.getString(R.string.firestore_database_id)
-                )
-            }.getOrNull()
-        } else {
-            null
-        },
+        db = safeFirebaseFirestore(context),
         auth = safeFirebaseAuth(context)
     )
 

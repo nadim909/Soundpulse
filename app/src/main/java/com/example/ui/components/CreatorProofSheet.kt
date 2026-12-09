@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -374,7 +375,7 @@ fun CreatorProofSheet(
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(48.dp)
+                                                .heightIn(min = 48.dp)
                                                 .testTag("creator_sheet_connect_google_button")
                                         ) {
                                             if (isOwnerSigningIn) {
@@ -397,7 +398,7 @@ fun CreatorProofSheet(
                                                 shape = RoundedCornerShape(12.dp),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(48.dp)
+                                                    .heightIn(min = 48.dp)
                                             ) {
                                                 Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(modifier = Modifier.width(8.dp))
@@ -436,7 +437,7 @@ fun CreatorProofSheet(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("pick_apk_release_button")
                         ) {
                             if (isInspectingApk) {
@@ -568,7 +569,7 @@ fun CreatorProofSheet(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("publish_release_button")
                         ) {
                             if (isPublishingRelease) {
@@ -632,14 +633,15 @@ fun CreatorProofSheet(
                                 onCopyProof("Creator ownership & SHA-256 proof copied")
                             },
                             shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("copy_creator_proof_button")
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Copy Creator & Signature Proof")
+                            Text("Copy Creator Proof")
                         }
                     }
                 }

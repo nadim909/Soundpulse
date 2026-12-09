@@ -224,6 +224,25 @@ fun HomeScreen(
                         }
 
                         IconButton(
+                            onClick = {
+                                if (isSignedIn) {
+                                    onOpenSettings()
+                                } else {
+                                    onGoogleSignInClick()
+                                }
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_google_signin_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AccountCircle,
+                                contentDescription = if (isSignedIn) "Google Account ($displayName)" else "Sign in with Google",
+                                tint = if (isSignedIn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        IconButton(
                             onClick = onOpenThemeStudio,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()

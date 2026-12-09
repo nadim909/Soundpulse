@@ -23,15 +23,24 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
+      - name: Cache debug keystore for stable SHA-1
+        uses: actions/cache@v5
+        with:
+          path: debug.keystore
+          key: soundpulse-debug-keystore-v1
+
       - name: Ensure debug keystore
         env:
           KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
+          KEYSTORE_SOURCE="cached-keystore"
           if [ -n "$KEYSTORE_B64" ]; then
             printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > debug.keystore || rm -f debug.keystore
+            if [ -s debug.keystore ]; then KEYSTORE_SOURCE="secret-DEBUG_KEYSTORE_BASE64"; fi
           fi
           if [ ! -s debug.keystore ] && [ -s debug.keystore.base64 ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+            if [ -s debug.keystore ]; then KEYSTORE_SOURCE="repo-debug.keystore.base64"; fi
           fi
           if [ ! -s debug.keystore ]; then
             rm -f debug.keystore
@@ -45,7 +54,7 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          echo "### Signing Certificate Fingerprints" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Signing Keystore ($KEYSTORE_SOURCE)" >> "$GITHUB_STEP_SUMMARY"
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Prepare .env for Secrets Gradle Plugin
@@ -72,7 +81,7 @@ jobs:
           if [ -s app/google-services.json ]; then
             echo "Firebase config: app/google-services.json active" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Firebase config: MISSING (Add GOOGLE_SERVICES_JSON secret or app/google-services.json)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Firebase config: MISSING (Add GOOGLE_SERVICES_JSON & DEBUG_KEYSTORE_BASE64 in GitHub Secrets)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Build Debug APK

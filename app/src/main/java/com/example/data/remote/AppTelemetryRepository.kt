@@ -9,8 +9,8 @@ import com.example.data.CreatorIdentity
 import com.example.data.local.AudioPreferencesDataStore
 import com.example.firebase.OperationType
 import com.example.firebase.handleFirestoreError
-import com.example.firebase.isFirebaseInitialized
 import com.example.firebase.safeFirebaseAuth
+import com.example.firebase.safeFirebaseFirestore
 import com.example.model.AppInstallRecord
 import com.example.model.AppMetricsSummary
 import com.example.model.AppReleaseInfo
@@ -36,15 +36,7 @@ class AppTelemetryRepository(
     private val auth: FirebaseAuth? = null
 ) {
     constructor(context: Context, prefsDataStore: AudioPreferencesDataStore) : this(
-        db = if (isFirebaseInitialized(context)) {
-            runCatching {
-                FirebaseFirestore.getInstance(
-                    context.applicationContext.getString(R.string.firestore_database_id)
-                )
-            }.getOrNull()
-        } else {
-            null
-        },
+        db = safeFirebaseFirestore(context),
         prefsDataStore = prefsDataStore,
         auth = safeFirebaseAuth(context)
     )

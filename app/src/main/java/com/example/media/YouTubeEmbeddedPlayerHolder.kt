@@ -58,12 +58,14 @@ class YouTubeEmbeddedPlayerHolder(
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private val authPrefs = appContext.getSharedPreferences(AUTH_PREFS_NAME, Context.MODE_PRIVATE)
     private val _embedState = MutableStateFlow(
-        YouTubeEmbedState(isYouTubeSignedIn = checkYouTubeSessionCookies())
+        YouTubeEmbedState(isYouTubeSignedIn = authPrefs.getBoolean(KEY_YT_SIGNED_IN, false))
     )
     val embedState: StateFlow<YouTubeEmbedState> = _embedState.asStateFlow()
 
     private var webView: WebView? = null
+    private var attachedContainer: FrameLayout? = null
     private var isPlayerReady = false
     private var pendingVideoId: String? = null
     private var lastLoadedVideoId: String? = null
@@ -73,6 +75,8 @@ class YouTubeEmbeddedPlayerHolder(
     private var wasPlayingAtHostPause = false
     private var lastReparentElapsedMs = 0L
     private var wasPlayingBeforeReparent = false
+    private var forceSoftwareLayer = isEmulatorHost()
+    private var rendererRecoveryAttempts = 0
     private var released = false
 
     fun setBackgroundPlaybackEnabled(enabled: Boolean) {
@@ -108,6 +112,7 @@ class YouTubeEmbeddedPlayerHolder(
 
     fun refreshYouTubeAuthStatus(): Boolean {
         val signedIn = checkYouTubeSessionCookies()
+        authPrefs.edit().putBoolean(KEY_YT_SIGNED_IN, signedIn).apply()
         _embedState.update { it.copy(isYouTubeSignedIn = signedIn) }
         return signedIn
     }
@@ -134,6 +139,12 @@ class YouTubeEmbeddedPlayerHolder(
                 shouldKeepRunningInBackground()
             }.apply {
                 setBackgroundColor(Color.BLACK)
+                if (forceSoftwareLayer) {
+                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                }
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -240,18 +251,29 @@ class YouTubeEmbeddedPlayerHolder(
                         }
                         Log.w(TAG, "WebView render process exited (didCrash=$crashed)")
                         mainHandler.post {
+                            if (released) return@post
                             isPlayerReady = false
-                            webView?.let { wv ->
+                            val containerToReattach = attachedContainer
+                            val targetVideoId = lastLoadedVideoId ?: _embedState.value.videoId ?: pendingVideoId
+                            val doomed = webView ?: view
+                            doomed?.let { wv ->
                                 (wv.parent as? ViewGroup)?.removeView(wv)
                                 runCatching { wv.destroy() }
                             }
                             webView = null
-                            _embedState.update {
-                                it.copy(
-                                    playing = false,
-                                    buffering = false,
-                                    errorMessage = "YouTube player renderer reset. Tap play to reload."
-                                )
+                            forceSoftwareLayer = true
+                            if (rendererRecoveryAttempts < 1 && containerToReattach != null && targetVideoId != null) {
+                                rendererRecoveryAttempts++
+                                pendingVideoId = targetVideoId
+                                attachTo(containerToReattach)
+                            } else {
+                                _embedState.update {
+                                    it.copy(
+                                        playing = false,
+                                        buffering = false,
+                                        errorMessage = "YouTube player renderer reset. Tap play to reload."
+                                    )
+                                }
                             }
                         }
                         return true
@@ -292,7 +314,9 @@ class YouTubeEmbeddedPlayerHolder(
 
     fun onHostPause() {
         if (released) return
-        runCatching { CookieManager.getInstance().flush() }
+        if (webView != null) {
+            runCatching { CookieManager.getInstance().flush() }
+        }
         if (shouldKeepRunningInBackground()) {
             val wasPlaying = _embedState.value.playing || _embedState.value.buffering
             wasPlayingAtHostPause = wasPlaying && !userRequestedPause
@@ -319,6 +343,7 @@ class YouTubeEmbeddedPlayerHolder(
 
     fun attachTo(container: FrameLayout) {
         if (released) return
+        attachedContainer = container
         val wv = getOrCreateWebView() ?: return
         if (wv.parent !== container) {
             val hadPreviousParent = wv.parent != null
@@ -460,7 +485,14 @@ class YouTubeEmbeddedPlayerHolder(
         userRequestedPause = false
         wasPlayingAtHostPause = false
         mainHandler.post {
-            _embedState.value = YouTubeEmbedState(isYouTubeSignedIn = checkYouTubeSessionCookies())
+            val signedIn = if (webView != null) {
+                checkYouTubeSessionCookies().also {
+                    authPrefs.edit().putBoolean(KEY_YT_SIGNED_IN, it).apply()
+                }
+            } else {
+                _embedState.value.isYouTubeSignedIn
+            }
+            _embedState.value = YouTubeEmbedState(isYouTubeSignedIn = signedIn)
             if (isPlayerReady) {
                 webView?.evaluateJavascript("window.stopVideoCmd();", null)
             }
@@ -499,6 +531,7 @@ class YouTubeEmbeddedPlayerHolder(
                     1 -> {
                         userRequestedPause = false
                         wasPlayingBeforeReparent = false
+                        rendererRecoveryAttempts = 0
                         _embedState.update { it.copy(playing = true, buffering = false, errorMessage = null) }
                     }
                     2 -> {
@@ -717,6 +750,8 @@ class YouTubeEmbeddedPlayerHolder(
 
     private companion object {
         const val TAG = "YouTubePlayerHolder"
+        const val AUTH_PREFS_NAME = "soundpulse_yt_auth"
+        const val KEY_YT_SIGNED_IN = "signed_in"
         val PLAYER_HOST: String = BuildConfig.APPLICATION_ID
         val PLAYER_ORIGIN: String = "https://$PLAYER_HOST"
         const val PLAYER_PATH: String = "/player.html"
@@ -736,4 +771,29 @@ class YouTubeEmbeddedPlayerHolder(
             }.getOrDefault(false)
         }
     }
+}
+
+internal fun isEmulatorHost(): Boolean {
+    val fingerprint = Build.FINGERPRINT.orEmpty()
+    val model = Build.MODEL.orEmpty()
+    val manufacturer = Build.MANUFACTURER.orEmpty()
+    val brand = Build.BRAND.orEmpty()
+    val device = Build.DEVICE.orEmpty()
+    val hardware = Build.HARDWARE.orEmpty()
+    val product = Build.PRODUCT.orEmpty()
+    return fingerprint.startsWith("generic") ||
+        fingerprint.startsWith("unknown") ||
+        fingerprint.contains("emulator", ignoreCase = true) ||
+        model.contains("google_sdk", ignoreCase = true) ||
+        model.contains("Emulator", ignoreCase = true) ||
+        model.contains("Android SDK built for", ignoreCase = true) ||
+        manufacturer.contains("Genymotion", ignoreCase = true) ||
+        (brand.startsWith("generic") && device.startsWith("generic")) ||
+        hardware.contains("goldfish", ignoreCase = true) ||
+        hardware.contains("ranchu", ignoreCase = true) ||
+        hardware.contains("cutf_cvm", ignoreCase = true) ||
+        hardware.contains("vbox86", ignoreCase = true) ||
+        product.contains("sdk", ignoreCase = true) ||
+        product.contains("emulator", ignoreCase = true) ||
+        product.contains("simulator", ignoreCase = true)
 }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -74,6 +75,10 @@ private enum class SettingsTopic(
     val icon: ImageVector,
     val searchKeywords: String
 ) {
+    ACCOUNT(
+        icon = Icons.Rounded.AccountCircle,
+        searchKeywords = "account google sign in login sync profile backup cloud"
+    ),
     LANGUAGE(
         icon = Icons.Rounded.Language,
         searchKeywords = "language bangla english locale bhasha"
@@ -116,6 +121,7 @@ private enum class SettingsTopic(
     );
 
     fun title(strings: AppStrings): String = when (this) {
+        ACCOUNT -> strings.topicAccount
         LANGUAGE -> strings.topicLanguage
         INTERFACE -> strings.topicInterface
         AUDIO -> strings.topicAudio
@@ -149,6 +155,8 @@ fun AudioSettingsScreen(
     certificateInfo: CreatorCertificateInfo,
     appMetrics: AppMetricsSummary,
     availableUpdate: AppReleaseInfo?,
+    isSignedIn: Boolean = false,
+    signedInDisplayName: String? = null,
     isOwnerSigningIn: Boolean = false,
     ownerSignInError: String? = null,
     onBackClick: () -> Unit,
@@ -351,6 +359,18 @@ fun AudioSettingsScreen(
                 ) {
                     item {
                         when (topic) {
+                            SettingsTopic.ACCOUNT -> {
+                                AccountTopicPage(
+                                    isSignedIn = isSignedIn,
+                                    displayName = signedInDisplayName,
+                                    email = certificateInfo.signedInEmail,
+                                    isFirebaseConfigured = certificateInfo.isFirebaseConfigured,
+                                    isSigningIn = isOwnerSigningIn,
+                                    signInError = ownerSignInError,
+                                    onGoogleSignInClick = onConnectOwnerGoogleClick,
+                                    onSignOutClick = onOwnerSignOutClick
+                                )
+                            }
                             SettingsTopic.LANGUAGE -> {
                                 LanguageTopicPage(
                                     selectedLanguage = selectedLanguage,

@@ -4,12 +4,16 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.media.isEmulatorHost
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -242,6 +246,12 @@ fun YouTubeSignInDialog(
                         factory = { ctx ->
                             WebView(ctx).apply {
                                 setBackgroundColor(Color.WHITE)
+                                if (isEmulatorHost()) {
+                                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                                }
                                 layoutParams = ViewGroup.LayoutParams(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -299,9 +309,14 @@ fun YouTubeSignInDialog(
 
                                     override fun onRenderProcessGone(
                                         view: WebView?,
-                                        detail: android.webkit.RenderProcessGoneDetail?
+                                        detail: RenderProcessGoneDetail?
                                     ): Boolean {
                                         isLoading = false
+                                        val doomed = webViewRef ?: view
+                                        doomed?.let { wv ->
+                                            (wv.parent as? ViewGroup)?.removeView(wv)
+                                            runCatching { wv.destroy() }
+                                        }
                                         webViewRef = null
                                         disallowedBannerVisible = true
                                         return true
