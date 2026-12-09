@@ -182,66 +182,38 @@ fun OnlineSearchScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Button(
+                    onClick = onYouTubeSignInClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isYouTubeSignedIn) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f)
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        contentColor = if (isYouTubeSignedIn) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onPrimary
+                        }
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("search_yt_signin_button")
                 ) {
-                    Button(
-                        onClick = onYouTubeSignInClick,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isYouTubeSignedIn) {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f)
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            contentColor = if (isYouTubeSignedIn) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.onPrimary
-                            }
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .testTag("search_yt_signin_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isYouTubeSignedIn) Icons.Rounded.CheckCircle else Icons.Rounded.PlayCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isYouTubeSignedIn) "YouTube Signed In" else "YouTube Login",
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-
-                    FilledTonalButton(
-                        onClick = if (isSignedIn) onOpenSettings else onGoogleSignInClick,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .testTag("search_google_signin_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isSignedIn) Icons.Rounded.CheckCircle else Icons.Rounded.AccountCircle,
-                            contentDescription = null,
-                            tint = if (isSignedIn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isSignedIn) "Google Synced" else "Google Login",
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    Icon(
+                        imageVector = if (isYouTubeSignedIn) Icons.Rounded.CheckCircle else Icons.Rounded.PlayCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isYouTubeSignedIn) "YouTube Signed In" else "YouTube Login",
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }

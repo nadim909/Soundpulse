@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.CreatorIdentity
 import com.example.data.local.AudioPreferencesDataStore
 import com.example.data.local.DeviceAudioScanner
 import com.example.data.local.LocalGuestLibraryRepository
@@ -148,6 +149,12 @@ class MusicViewModel(
 
     val developerModeUnlocked: StateFlow<Boolean> = prefsDataStore.developerModeUnlocked
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
+    val ownerUnlocked: StateFlow<Boolean> = prefsDataStore.ownerUnlocked
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
+    private val _showDeveloperPasscodePrompt = MutableStateFlow(false)
+    val showDeveloperPasscodePrompt: StateFlow<Boolean> = _showDeveloperPasscodePrompt.asStateFlow()
 
     val latestRelease: StateFlow<AppReleaseInfo?> = telemetryRepo.observeLatestRelease()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
@@ -1329,8 +1336,8 @@ class MusicViewModel(
     fun openMediaOutputSwitcher(context: android.content.Context) = audioOutputManager.openMediaOutputSwitcher(context)
 
     fun onVersionRowTapped() {
-        if (developerModeUnlocked.value) {
-            _snackbarMessage.value = "Developer Mode is already enabled."
+        if (developerModeUnlocked.value && ownerUnlocked.value) {
+            _snackbarMessage.value = "Developer & Owner Mode is already unlocked."
             return
         }
         versionTapCount++
@@ -1338,14 +1345,32 @@ class MusicViewModel(
         when {
             remaining <= 0 -> {
                 versionTapCount = 0
-                viewModelScope.launch {
-                    prefsDataStore.setDeveloperModeUnlocked(true)
-                    _snackbarMessage.value = "Developer Mode is now enabled!"
-                }
+                _showDeveloperPasscodePrompt.value = true
             }
             remaining <= 4 -> {
-                _snackbarMessage.value = "You are now $remaining step${if (remaining == 1) "" else "s"} away from being a developer."
+                _snackbarMessage.value = "You are now $remaining step${if (remaining == 1) "" else "s"} away from Developer unlock."
             }
+        }
+    }
+
+    fun requestDeveloperPasscodePrompt() {
+        _showDeveloperPasscodePrompt.value = true
+    }
+
+    fun dismissDeveloperPasscodePrompt() {
+        _showDeveloperPasscodePrompt.value = false
+    }
+
+    fun submitDeveloperPasscode(passcode: String): Boolean {
+        return if (CreatorIdentity.verifyDeveloperPasscode(passcode)) {
+            viewModelScope.launch {
+                prefsDataStore.setOwnerUnlocked(true)
+                _showDeveloperPasscodePrompt.value = false
+                _snackbarMessage.value = "Developer & Owner Mode unlocked!"
+            }
+            true
+        } else {
+            false
         }
     }
 
@@ -1356,7 +1381,7 @@ class MusicViewModel(
             _snackbarMessage.value = if (enabled) {
                 "Developer Mode enabled"
             } else {
-                "Developer Mode hidden"
+                "Developer Mode hidden & locked"
             }
         }
     }

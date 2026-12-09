@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -47,16 +46,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.data.CreatorCertificateInfo
 import com.example.data.local.OfflineTrackEntity
 import com.example.media.AudioOutputState
@@ -106,17 +102,13 @@ private enum class SettingsTopic(
         icon = Icons.Rounded.Widgets,
         searchKeywords = "homescreen widget mini player launcher controls pin"
     ),
-    ACCOUNT_SYNC(
-        icon = Icons.Rounded.AccountCircle,
-        searchKeywords = "google account sign in login sign out cloud sync"
-    ),
     DEVELOPER(
         icon = Icons.Rounded.DeveloperMode,
-        searchKeywords = "developer console creator analytics publish release update"
+        searchKeywords = "developer console creator analytics publish release update password passcode"
     ),
     PRIVACY_POLICY(
         icon = Icons.Rounded.Policy,
-        searchKeywords = "privacy policy data permissions security google sync youtube cookies নিরাপত্তা প্রাইভেসি"
+        searchKeywords = "privacy policy data permissions security youtube cookies নিরাপত্তা প্রাইভেসি"
     ),
     ABOUT(
         icon = Icons.Rounded.Info,
@@ -131,7 +123,6 @@ private enum class SettingsTopic(
         LIBRARY_SCAN -> strings.topicLibrary
         HEADSET_BLUETOOTH -> strings.topicHeadset
         WIDGETS -> strings.topicWidgets
-        ACCOUNT_SYNC -> strings.topicAccount
         DEVELOPER -> strings.topicDeveloper
         PRIVACY_POLICY -> strings.topicPrivacyPolicy
         ABOUT -> strings.topicAbout
@@ -140,9 +131,6 @@ private enum class SettingsTopic(
 
 @Composable
 fun AudioSettingsScreen(
-    isSignedIn: Boolean,
-    displayName: String,
-    email: String?,
     profileState: UiState<UserProfile?>,
     audioOutputState: AudioOutputState,
     equalizerState: EqualizerState,
@@ -165,6 +153,7 @@ fun AudioSettingsScreen(
     onVersionTap: () -> Unit,
     onToggleDeveloperMode: (Boolean) -> Unit,
     onOpenCreatorProof: () -> Unit,
+    onRequestOwnerUnlock: () -> Unit = {},
     onDownloadUpdate: (AppReleaseInfo) -> Unit,
     onScanPhoneMusic: () -> Unit,
     onImportLocalAudioClick: () -> Unit,
@@ -184,20 +173,13 @@ fun AudioSettingsScreen(
     onCrossfadeSelected: (Int) -> Unit = {},
     onLanguageSelected: (AppLanguage) -> Unit = {},
     onPinWidgetClick: () -> Unit = {},
-    onClearDownloads: () -> Unit,
-    onSignOutClick: () -> Unit
+    onClearDownloads: () -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val strings = LocalAppStrings.current
 
     var activeTopic by rememberSaveable { mutableStateOf<SettingsTopic?>(null) }
     var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-
-    var isSigningIn by remember { mutableStateOf(false) }
-    var signInError by remember { mutableStateOf<String?>(null) }
 
     val profile = (profileState as? UiState.Success)?.data
     val wifiQuality = StreamQuality.fromRaw(profile?.streamingQualityWifi)
@@ -429,21 +411,6 @@ fun AudioSettingsScreen(
                                     onPinWidgetClick = onPinWidgetClick
                                 )
                             }
-                            SettingsTopic.ACCOUNT_SYNC -> {
-                                AccountSyncTopicPage(
-                                    isSignedIn = isSignedIn,
-                                    displayName = displayName,
-                                    email = email,
-                                    isSigningIn = isSigningIn,
-                                    signInError = signInError,
-                                    context = context,
-                                    credentialManager = credentialManager,
-                                    scope = scope,
-                                    onSigningInChanged = { isSigningIn = it },
-                                    onSignInErrorChanged = { signInError = it },
-                                    onSignOutClick = onSignOutClick
-                                )
-                            }
                             SettingsTopic.DEVELOPER -> {
                                 DeveloperTopicPage(
                                     certificateInfo = certificateInfo,
@@ -454,7 +421,8 @@ fun AudioSettingsScreen(
                                             activeTopic = null
                                         }
                                     },
-                                    onOpenCreatorProof = onOpenCreatorProof
+                                    onOpenCreatorProof = onOpenCreatorProof,
+                                    onRequestOwnerUnlock = onRequestOwnerUnlock
                                 )
                             }
                             SettingsTopic.PRIVACY_POLICY -> {

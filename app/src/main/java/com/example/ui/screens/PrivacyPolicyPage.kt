@@ -85,10 +85,10 @@ internal fun PrivacyPolicyTopicPage(
             ),
             PrivacySectionData(
                 icon = Icons.Rounded.CloudSync,
-                title = "২. গুগল অ্যাকাউন্ট ও ক্লাউড সিঙ্ক (ঐচ্ছিক)",
+                title = "২. স্থানীয় প্লেলিস্ট ও অ্যাপ ডেটা",
                 points = listOf(
-                    "আপনি কোনো অ্যাকাউন্ট ছাড়াই গেস্ট মোডে সম্পূর্ণ অ্যাপ ব্যবহার করতে পারবেন।",
-                    "আপনি যদি Google দিয়ে সাইন-ইন করেন, তবে কেবল আপনার নাম, ইমেইল, প্রোফাইল ছবি, প্লেলিস্ট, পছন্দের গান, শোনার ইতিহাস ও অডিও সেটিংস Firebase Firestore-এ নিরাপদে সংরক্ষণ করা হয় যাতে অন্য ডিভাইসেও সিঙ্ক থাকে।"
+                    "SoundPulse ব্যবহার করার জন্য কোনো গুগল অ্যাকাউন্ট লগইনের প্রয়োজন নেই।",
+                    "আপনার তৈরি প্লেলিস্ট, পছন্দের গান, শোনার ইতিহাস এবং থিম ও অডিও সেটিংস কেবল আপনার ডিভাইসের স্থানীয় স্টোরেজেই সংরক্ষিত থাকে।"
                 )
             ),
             PrivacySectionData(
@@ -129,10 +129,10 @@ internal fun PrivacyPolicyTopicPage(
             ),
             PrivacySectionData(
                 icon = Icons.Rounded.CloudSync,
-                title = "2. Google Account & Cloud Sync (Optional)",
+                title = "2. Local Playlists & App Data",
                 points = listOf(
-                    "You can use SoundPulse in Guest/Local Mode without signing in.",
-                    "If you choose to sign in with Google, only your display name, email address, profile photo URL, playlists, liked tracks, playback history, and audio settings are stored in Firebase Firestore to keep your library synced."
+                    "SoundPulse works completely without requiring any Google account sign-in.",
+                    "Your playlists, liked tracks, playback history, themes, and audio preferences are stored locally on your device."
                 )
             ),
             PrivacySectionData(

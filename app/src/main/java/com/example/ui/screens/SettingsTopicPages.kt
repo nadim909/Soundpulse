@@ -19,14 +19,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DeveloperMode
@@ -48,8 +47,10 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Verified
-import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -58,12 +59,20 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,14 +81,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.CreatorCertificateInfo
 import com.example.data.local.OfflineTrackEntity
-import com.example.firebase.onGoogleSignInClicked
 import com.example.media.AudioOutputState
 import com.example.model.AppLanguage
 import com.example.model.AppMetricsSummary
@@ -93,7 +103,6 @@ import com.example.ui.components.ThemeGalleryRow
 import com.example.ui.components.formatSleepRemaining
 import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.LocalAppStrings
-import kotlinx.coroutines.CoroutineScope
 
 @Composable
 internal fun LanguageTopicPage(
@@ -860,192 +869,14 @@ internal fun HeadsetBluetoothTopicPage(
 }
 
 @Composable
-internal fun AccountSyncTopicPage(
-    isSignedIn: Boolean,
-    displayName: String,
-    email: String?,
-    isSigningIn: Boolean,
-    signInError: String?,
-    context: android.content.Context,
-    credentialManager: CredentialManager,
-    scope: CoroutineScope,
-    onSigningInChanged: (Boolean) -> Unit,
-    onSignInErrorChanged: (String?) -> Unit,
-    onSignOutClick: () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = RoundedCornerShape(20.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = if (isSignedIn) Icons.Rounded.VerifiedUser else Icons.Rounded.AccountCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isSignedIn) "Google Account Sync" else "Account & Cloud Sync",
-                    style = MaterialTheme.typography.titleLarge
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            if (isSignedIn) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudSync,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Cloud Sync Active",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = displayName,
-                    style = MaterialTheme.typography.titleMedium
-                )
-                if (!email.isNullOrBlank()) {
-                    Text(
-                        text = email,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-                Button(
-                    onClick = onSignOutClick,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = MaterialTheme.colorScheme.error
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("sign_out_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Sign Out (Use Local Mode)")
-                }
-            } else {
-                Text(
-                    text = "Using Local Mode (No Account)",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Playlists, liked songs, and listening history are saved locally on this device. Sign in with Google anytime to sync across devices.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (signInError != null) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = signInError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                Button(
-                    onClick = {
-                        onSignInErrorChanged(null)
-                        onSigningInChanged(true)
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                onSigningInChanged(false)
-                            },
-                            onAuthError = { msg ->
-                                onSigningInChanged(false)
-                                onSignInErrorChanged(msg)
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                onSigningInChanged(false)
-                            }
-                        )
-                    },
-                    enabled = !isSigningIn,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("google_sign_in_button")
-                ) {
-                    if (isSigningIn) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Signing in...")
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(Color.White),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "G",
-                                color = Color(0xFF1A1D28),
-                                fontWeight = FontWeight.ExtraBold,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(stringResource(id = R.string.sign_in_google))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun DeveloperTopicPage(
     certificateInfo: CreatorCertificateInfo,
     appMetrics: AppMetricsSummary,
     onToggleDeveloperMode: (Boolean) -> Unit,
-    onOpenCreatorProof: () -> Unit
+    onOpenCreatorProof: () -> Unit,
+    onRequestOwnerUnlock: () -> Unit = {}
 ) {
+    val isBangla = LocalAppStrings.current.isBangla
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         shape = RoundedCornerShape(20.dp),
@@ -1065,7 +896,7 @@ internal fun DeveloperTopicPage(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Developer Mode",
+                        text = if (isBangla) "ডেভেলপার মোড" else "Developer Mode",
                         style = MaterialTheme.typography.titleLarge
                     )
                 }
@@ -1079,7 +910,11 @@ internal fun DeveloperTopicPage(
 
             if (certificateInfo.isOwnerVerified) {
                 Text(
-                    text = "Verified Owner: ${certificateInfo.creatorName}",
+                    text = if (isBangla) {
+                        "ভেরিফায়েড ওনার: ${certificateInfo.creatorName}"
+                    } else {
+                        "Verified Owner: ${certificateInfo.creatorName}"
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.secondary
                 )
@@ -1114,12 +949,12 @@ internal fun DeveloperTopicPage(
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "Cloud Users",
+                                text = "Version",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = appMetrics.signedInUsers.toString(),
+                                text = "v${certificateInfo.versionName}",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.secondary
@@ -1142,7 +977,13 @@ internal fun DeveloperTopicPage(
                 ) {
                     Icon(Icons.Rounded.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Creator Console & Publish Update")
+                    Text(
+                        if (isBangla) {
+                            "ক্রিয়েটর কনসোল ও আপডেট পাবলিশ"
+                        } else {
+                            "Creator Console & Publish Update"
+                        }
+                    )
                 }
             } else {
                 Surface(
@@ -1150,27 +991,168 @@ internal fun DeveloperTopicPage(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(14.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Owner account required. Sign in with the developer Google account to access Creator analytics and app update publishing.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = if (isBangla) {
+                                    "ওনার কনসোল আনলক করতে ডেভেলপার পাসওয়ার্ড দিন।"
+                                } else {
+                                    "Enter the developer password to unlock Owner Console & Creator tools."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Button(
+                            onClick = onRequestOwnerUnlock,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("unlock_owner_passcode_button")
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (isBangla) "পাসওয়ার্ড দিয়ে আনলক করুন" else "Unlock with Password")
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+fun DeveloperPasscodeDialog(
+    onVerifyPasscode: (String) -> Boolean,
+    onDismiss: () -> Unit
+) {
+    val isBangla = LocalAppStrings.current.isBangla
+    var passcode by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var showError by remember { mutableStateOf(false) }
+
+    val tryUnlock = {
+        val ok = onVerifyPasscode(passcode)
+        if (!ok) {
+            showError = true
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = if (isBangla) "ডেভেলপার ও ওনার পাসওয়ার্ড" else "Developer & Owner Password",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (isBangla) {
+                        "ডেভেলপার মোড এবং ওনার কনসোল চালু করতে পাসওয়ার্ড দিন।"
+                    } else {
+                        "Enter the developer password to unlock Developer Mode and Owner Console."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = passcode,
+                    onValueChange = {
+                        passcode = it.filter { ch -> !ch.isWhitespace() }
+                        showError = false
+                    },
+                    label = {
+                        Text(if (isBangla) "পাসওয়ার্ড" else "Password")
+                    },
+                    singleLine = true,
+                    isError = showError,
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = if (passwordVisible) {
+                                    Icons.Rounded.VisibilityOff
+                                } else {
+                                    Icons.Rounded.Visibility
+                                },
+                                contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { tryUnlock() }
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("developer_passcode_input")
+                )
+                if (showError) {
+                    Text(
+                        text = if (isBangla) {
+                            "ভুল পাসওয়ার্ড। আবার চেষ্টা করুন।"
+                        } else {
+                            "Incorrect password. Please try again."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = tryUnlock,
+                enabled = passcode.isNotBlank(),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("developer_passcode_confirm_button")
+            ) {
+                Text(if (isBangla) "আনলক করুন" else "Unlock")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("developer_passcode_cancel_button")
+            ) {
+                Text(if (isBangla) "বাতিল" else "Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -1299,6 +1281,17 @@ internal fun AboutVersionTopicPage(
                             text = certificateInfo.copyrightNotice,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val strings = LocalAppStrings.current
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (strings.isBangla) {
+                                "ডেভেলপার ও ওনার কনসোল আনলক করতে এখানে ৭ বার ট্যাপ করুন"
+                            } else {
+                                "Tap here 7 times to unlock Developer & Owner Console"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
                         )
                     }
                 }

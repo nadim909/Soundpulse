@@ -39,6 +39,7 @@ class AudioPreferencesDataStore(context: Context) {
         val INSTALL_ID = stringPreferencesKey("install_uuid")
         val INSTALL_REGISTERED = booleanPreferencesKey("install_registered")
         val DEVELOPER_MODE_UNLOCKED = booleanPreferencesKey("developer_mode_unlocked")
+        val OWNER_UNLOCKED = booleanPreferencesKey("owner_passcode_unlocked")
         val LAST_NOTIFIED_RELEASE_CODE = longPreferencesKey("last_notified_release_code")
         val BACKGROUND_PLAY_ENABLED = booleanPreferencesKey("background_play_enabled")
         val APP_THEME_STYLE = stringPreferencesKey("app_theme_style")
@@ -53,6 +54,10 @@ class AudioPreferencesDataStore(context: Context) {
 
     val developerModeUnlocked: Flow<Boolean> = appContext.audioPrefsDataStore.data.map { prefs ->
         prefs[Keys.DEVELOPER_MODE_UNLOCKED] ?: false
+    }
+
+    val ownerUnlocked: Flow<Boolean> = appContext.audioPrefsDataStore.data.map { prefs ->
+        prefs[Keys.OWNER_UNLOCKED] ?: false
     }
 
     val backgroundPlayEnabled: Flow<Boolean> = appContext.audioPrefsDataStore.data.map { prefs ->
@@ -158,6 +163,18 @@ class AudioPreferencesDataStore(context: Context) {
     suspend fun setDeveloperModeUnlocked(unlocked: Boolean) {
         appContext.audioPrefsDataStore.edit { prefs ->
             prefs[Keys.DEVELOPER_MODE_UNLOCKED] = unlocked
+            if (!unlocked) {
+                prefs[Keys.OWNER_UNLOCKED] = false
+            }
+        }
+    }
+
+    suspend fun setOwnerUnlocked(unlocked: Boolean) {
+        appContext.audioPrefsDataStore.edit { prefs ->
+            prefs[Keys.OWNER_UNLOCKED] = unlocked
+            if (unlocked) {
+                prefs[Keys.DEVELOPER_MODE_UNLOCKED] = true
+            }
         }
     }
 

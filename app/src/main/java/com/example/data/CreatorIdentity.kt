@@ -45,6 +45,17 @@ object CreatorIdentity {
     const val CREATOR_EMAIL = "nadimhowladar909@gmail.com"
     const val PUBLISHER_BRAND = "Nadim Hawladar's Apps"
     const val COPYRIGHT_NOTICE = "© 2026 Nadim Hawladar · All Rights Reserved"
+    private const val DEVELOPER_PASSCODE_SHA256 =
+        "649e2ef81926e122886113b687b25ac6f790516f99f27f125d1f1fe70dee9abc"
+
+    fun verifyDeveloperPasscode(input: String): Boolean {
+        val normalized = input.trim()
+        if (normalized.isEmpty()) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(normalized.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return hex.equals(DEVELOPER_PASSCODE_SHA256, ignoreCase = true)
+    }
 
     fun isCreatorEmail(email: String?, isEmailVerified: Boolean): Boolean =
         email?.trim().equals(CREATOR_EMAIL, ignoreCase = true) && isEmailVerified
@@ -53,7 +64,8 @@ object CreatorIdentity {
         context: Context,
         installId: String,
         signedInEmail: String?,
-        isEmailVerified: Boolean
+        isEmailVerified: Boolean,
+        ownerUnlockedByPasscode: Boolean = false
     ): CreatorCertificateInfo {
         val (sha256, sha1, versionCode) = extractPackageVerification(context)
         val appName = runCatching { context.getString(R.string.app_name) }.getOrDefault("SoundPulse")
@@ -69,7 +81,7 @@ object CreatorIdentity {
             signingSha256 = sha256,
             signingSha1 = sha1,
             installId = installId,
-            isOwnerVerified = isCreatorEmail(signedInEmail, isEmailVerified)
+            isOwnerVerified = ownerUnlockedByPasscode || isCreatorEmail(signedInEmail, isEmailVerified)
         )
     }
 

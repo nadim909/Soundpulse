@@ -73,7 +73,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -96,9 +95,7 @@ import com.example.data.remote.OnlineMusicRepository
 import com.example.data.remote.SyncedLibraryRepository
 import com.example.firebase.authStateFlow
 import com.example.firebase.isFirebaseInitialized
-import com.example.firebase.onGoogleSignInClicked
 import com.example.firebase.safeFirebaseAuth
-import com.example.firebase.signOut
 import com.example.media.AudioOutputManager
 import com.example.media.PlaybackController
 import com.example.media.YouTubeEmbeddedPlayerHolder
@@ -117,6 +114,7 @@ import com.example.ui.components.StudioEqualizerSheet
 import com.example.ui.components.ThemeStudioSheet
 import com.example.ui.components.YouTubeSignInDialog
 import com.example.ui.screens.AudioSettingsScreen
+import com.example.ui.screens.DeveloperPasscodeDialog
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
@@ -173,8 +171,6 @@ private fun SoundPulseRoot() {
 @Composable
 private fun SoundPulseApp(user: FirebaseUser?) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val sessionKey = user?.uid ?: "guest"
     val isSignedIn = user != null
 
@@ -254,17 +250,20 @@ private fun SoundPulseApp(user: FirebaseUser?) {
     val creatorInstallRecords by viewModel.creatorInstallRecords.collectAsStateWithLifecycle()
     val installId by viewModel.installId.collectAsStateWithLifecycle()
     val developerModeUnlocked by viewModel.developerModeUnlocked.collectAsStateWithLifecycle()
+    val ownerUnlocked by viewModel.ownerUnlocked.collectAsStateWithLifecycle()
+    val showDeveloperPasscodePrompt by viewModel.showDeveloperPasscodePrompt.collectAsStateWithLifecycle()
     val latestRelease by viewModel.latestRelease.collectAsStateWithLifecycle()
     val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
     val isPublishingRelease by viewModel.isPublishingRelease.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
-    val certificateInfo = remember(context, installId, user?.email, user?.isEmailVerified) {
+    val certificateInfo = remember(context, installId, user?.email, user?.isEmailVerified, ownerUnlocked) {
         CreatorIdentity.loadCertificateInfo(
             context = context,
             installId = installId,
             signedInEmail = user?.email,
-            isEmailVerified = user?.isEmailVerified == true
+            isEmailVerified = user?.isEmailVerified == true,
+            ownerUnlockedByPasscode = ownerUnlocked
         )
     }
 
@@ -297,21 +296,6 @@ private fun SoundPulseApp(user: FirebaseUser?) {
     var showFullPlayer by remember { mutableStateOf(false) }
     var openPlayerInLyricsMode by remember { mutableStateOf(false) }
     var showYouTubeSignInDialog by remember { mutableStateOf(false) }
-
-    val triggerGoogleSignIn: () -> Unit = {
-        onGoogleSignInClicked(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                viewModel.showMessage("Signed in with Google")
-            },
-            onAuthError = { msg ->
-                viewModel.showMessage(msg)
-            },
-            scope = scope,
-            onAuthCancelled = {}
-        )
-    }
 
     val youTubePlayerHolder = remember(context) {
         YouTubeEmbeddedPlayerHolder(
@@ -667,7 +651,6 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                                     allTracks = allTracks,
                                     availableUpdate = availableUpdate,
                                     onDownloadUpdate = handleDownloadUpdate,
-                                    onGoogleSignInClick = triggerGoogleSignIn,
                                     onYouTubeSignInClick = { showYouTubeSignInDialog = true },
                                     onToggleOfflineMode = viewModel::setOfflineOnlyMode,
                                     onOpenAudioOutput = {
@@ -737,7 +720,6 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                                     isYouTubeApiKeyConfigured = viewModel.isYouTubeApiKeyConfigured,
                                     isSignedIn = isSignedIn,
                                     isYouTubeSignedIn = youtubeEmbedState.isYouTubeSignedIn,
-                                    onGoogleSignInClick = triggerGoogleSignIn,
                                     onYouTubeSignInClick = { showYouTubeSignInDialog = true },
                                     onSearchOnline = viewModel::searchOnlineMusic,
                                     onClearOnlineSearch = viewModel::clearOnlineSearch,
@@ -783,9 +765,6 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                             }
                             composable(ROUTE_SETTINGS) {
                                 AudioSettingsScreen(
-                                    isSignedIn = isSignedIn,
-                                    displayName = user?.displayName ?: "SoundPulse Listener",
-                                    email = user?.email,
                                     profileState = userProfileState,
                                     audioOutputState = audioOutputState,
                                     equalizerState = playbackState.equalizerState,
@@ -810,8 +789,11 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                                     onOpenCreatorProof = {
                                         if (certificateInfo.isOwnerVerified) {
                                             showCreatorProofSheet = true
+                                        } else {
+                                            viewModel.requestDeveloperPasscodePrompt()
                                         }
                                     },
+                                    onRequestOwnerUnlock = viewModel::requestDeveloperPasscodePrompt,
                                     onDownloadUpdate = handleDownloadUpdate,
                                     onScanPhoneMusic = onScanPhoneMusic,
                                     onImportLocalAudioClick = {
@@ -836,10 +818,7 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                                     onCrossfadeSelected = viewModel::setCrossfadeSec,
                                     onLanguageSelected = viewModel::setAppLanguage,
                                     onPinWidgetClick = pinWidgetToHome,
-                                    onClearDownloads = viewModel::clearAllDownloads,
-                                    onSignOutClick = {
-                                        signOut(credentialManager, scope)
-                                    }
+                                    onClearDownloads = viewModel::clearAllDownloads
                                 )
                             }
                         }
@@ -993,6 +972,13 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                 onCreateNewPlaylistClick = {
                     showCreatePlaylistDialog = true
                 }
+            )
+        }
+
+        if (showDeveloperPasscodePrompt) {
+            DeveloperPasscodeDialog(
+                onVerifyPasscode = viewModel::submitDeveloperPasscode,
+                onDismiss = viewModel::dismissDeveloperPasscodePrompt
             )
         }
 

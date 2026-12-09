@@ -116,11 +116,7 @@ fun LibraryScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isSignedIn) {
-                                    "Synced to your Google account"
-                                } else {
-                                    "Saved on this device · Sign in via Settings to sync"
-                                },
+                                text = "Saved locally on this device",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.secondary
                             )
@@ -210,16 +206,12 @@ fun LibraryScreen(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = if (isSignedIn) "No synced playlists yet" else "No playlists yet",
+                                    text = "No playlists yet",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = if (isSignedIn) {
-                                        "Create a playlist to save songs for offline playback and sync across devices."
-                                    } else {
-                                        "Create a playlist to organize songs and save them for offline playback."
-                                    },
+                                    text = "Create a playlist to organize songs and save them for offline playback.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -538,11 +530,7 @@ private fun PlaylistDetailSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (isSignedIn) {
-                            "${tracks.size} songs · Synced across devices"
-                        } else {
-                            "${tracks.size} songs · Saved locally"
-                        },
+                        text = "${tracks.size} songs · Saved locally",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
