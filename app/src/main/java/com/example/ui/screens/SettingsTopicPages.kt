@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -1177,7 +1178,8 @@ internal fun AboutVersionTopicPage(
     certificateInfo: CreatorCertificateInfo,
     availableUpdate: AppReleaseInfo?,
     onDownloadUpdate: (AppReleaseInfo) -> Unit,
-    onVersionTap: () -> Unit
+    onVersionTap: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit = {}
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -1300,6 +1302,24 @@ internal fun AboutVersionTopicPage(
                         )
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            val strings = LocalAppStrings.current
+            OutlinedButton(
+                onClick = onOpenPrivacyPolicy,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("about_open_privacy_policy_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Policy,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(strings.topicPrivacyPolicy)
             }
         }
     }

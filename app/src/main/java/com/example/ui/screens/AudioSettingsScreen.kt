@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.HorizontalDivider
@@ -113,6 +114,10 @@ private enum class SettingsTopic(
         icon = Icons.Rounded.DeveloperMode,
         searchKeywords = "developer console creator analytics publish release update"
     ),
+    PRIVACY_POLICY(
+        icon = Icons.Rounded.Policy,
+        searchKeywords = "privacy policy data permissions security google sync youtube cookies নিরাপত্তা প্রাইভেসি"
+    ),
     ABOUT(
         icon = Icons.Rounded.Info,
         searchKeywords = "version build update changelog copyright developer unlock"
@@ -128,6 +133,7 @@ private enum class SettingsTopic(
         WIDGETS -> strings.topicWidgets
         ACCOUNT_SYNC -> strings.topicAccount
         DEVELOPER -> strings.topicDeveloper
+        PRIVACY_POLICY -> strings.topicPrivacyPolicy
         ABOUT -> strings.topicAbout
     }
 }
@@ -451,12 +457,20 @@ fun AudioSettingsScreen(
                                     onOpenCreatorProof = onOpenCreatorProof
                                 )
                             }
+                            SettingsTopic.PRIVACY_POLICY -> {
+                                PrivacyPolicyTopicPage(
+                                    certificateInfo = certificateInfo
+                                )
+                            }
                             SettingsTopic.ABOUT -> {
                                 AboutVersionTopicPage(
                                     certificateInfo = certificateInfo,
                                     availableUpdate = availableUpdate,
                                     onDownloadUpdate = onDownloadUpdate,
-                                    onVersionTap = onVersionTap
+                                    onVersionTap = onVersionTap,
+                                    onOpenPrivacyPolicy = {
+                                        activeTopic = SettingsTopic.PRIVACY_POLICY
+                                    }
                                 )
                             }
                         }
