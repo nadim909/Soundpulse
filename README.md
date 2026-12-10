@@ -61,7 +61,9 @@
 Add your google-services.json file inside the app/ directory.
 4. Build & Run
 Open the project in Android Studio (AGP 9.1+, Min SDK 24 / Target SDK 36) or build via Gradle:./gradlew assembleDebug
-Privacy & Permissions
+
+## Privacy & Permissions
+
 Local music files stay on your device and are never uploaded.
 Zero ads and no third-party ad tracking.
 Runtime permissions (READ_MEDIA_AUDIO / READ_EXTERNAL_STORAGE, BLUETOOTH_CONNECT, POST_NOTIFICATIONS) are requested only for their corresponding features.
