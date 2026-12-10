@@ -1,12 +1,18 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.app.SearchManager
 import android.appwidget.AppWidgetManager
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,9 +24,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -69,6 +85,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -148,33 +165,61 @@ private enum class AppTab(
 }
 
 class MainActivity : ComponentActivity() {
+    private val pendingExternalIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         volumeControlStream = AudioManager.STREAM_MUSIC
+        pendingExternalIntent.value = intent
 
         setContent {
-            SoundPulseRoot()
+            val externalIntent by pendingExternalIntent.collectAsStateWithLifecycle()
+            SoundPulseRoot(
+                externalIntent = externalIntent,
+                onExternalIntentConsumed = { pendingExternalIntent.value = null }
+            )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingExternalIntent.value = intent
     }
 }
 
 @Composable
-private fun SoundPulseRoot() {
+private fun SoundPulseRoot(
+    externalIntent: Intent?,
+    onExternalIntentConsumed: () -> Unit
+) {
     val context = LocalContext.current
     val auth = remember(context) { safeFirebaseAuth(context) }
     if (auth != null) {
         val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
         key(currentUser?.uid ?: "guest") {
-            SoundPulseApp(user = currentUser)
+            SoundPulseApp(
+                user = currentUser,
+                externalIntent = externalIntent,
+                onExternalIntentConsumed = onExternalIntentConsumed
+            )
         }
     } else {
-        SoundPulseApp(user = null)
+        SoundPulseApp(
+            user = null,
+            externalIntent = externalIntent,
+            onExternalIntentConsumed = onExternalIntentConsumed
+        )
     }
 }
 
 @Composable
-private fun SoundPulseApp(user: FirebaseUser?) {
+private fun SoundPulseApp(
+    user: FirebaseUser?,
+    externalIntent: Intent?,
+    onExternalIntentConsumed: () -> Unit
+) {
     val context = LocalContext.current
     val sessionKey = user?.uid ?: "guest"
     val isSignedIn = user != null
@@ -524,6 +569,74 @@ private fun SoundPulseApp(user: FirebaseUser?) {
         }
     }
 
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                viewModel.playFromVoiceQuery(spoken)
+            } else {
+                viewModel.showMessage("Could not hear a song name. Please try again.")
+            }
+        }
+    }
+
+    val launchGoogleVoiceSearch: () -> Unit = {
+        val voiceIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a song name, artist, or Bangla/English title")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try {
+            voiceSearchLauncher.launch(voiceIntent)
+        } catch (_: ActivityNotFoundException) {
+            viewModel.showMessage("Google Voice search unavailable — use Search tab instead.")
+            navController.navigate(AppTab.SEARCH.route) { launchSingleTop = true }
+        }
+    }
+
+    LaunchedEffect(externalIntent) {
+        val incoming = externalIntent ?: return@LaunchedEffect
+        val action = incoming.action.orEmpty()
+        var handled = false
+        when (action) {
+            MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> {
+                val query = incoming.getStringExtra(SearchManager.QUERY)?.trim()
+                    ?: incoming.getStringExtra(MediaStore.EXTRA_MEDIA_TITLE)?.trim()
+                    ?: incoming.getStringExtra(MediaStore.EXTRA_MEDIA_ARTIST)?.trim()
+                if (!query.isNullOrBlank()) {
+                    viewModel.playFromVoiceQuery(query)
+                    handled = true
+                }
+            }
+            Intent.ACTION_SEND -> {
+                val shared = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+                if (shared.isNotBlank()) {
+                    if (OnlineMusicRepository.extractYouTubeVideoId(shared) != null) {
+                        viewModel.playYouTubeLink(shared)
+                    } else {
+                        viewModel.playFromVoiceQuery(shared)
+                    }
+                    handled = true
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                val viewUrl = incoming.dataString?.trim().orEmpty()
+                if (viewUrl.isNotBlank() && OnlineMusicRepository.extractYouTubeVideoId(viewUrl) != null) {
+                    viewModel.playYouTubeLink(viewUrl)
+                    handled = true
+                }
+            }
+        }
+        if (handled || action.isNotBlank()) {
+            onExternalIntentConsumed()
+        }
+    }
+
     val appStrings = remember(appLanguage) { resolveAppStrings(appLanguage) }
     val cyclePlaybackSpeed: () -> Unit = {
         val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
@@ -572,25 +685,44 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                     bottomBar = {
                         if (!isExpandedWidth && !isSettingsRoute) {
                             Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
-                                MiniPlayerBar(
-                                    playbackState = playbackState,
-                                    audioOutputState = audioOutputState,
-                                    youTubePlayerHolder = youTubePlayerHolder,
-                                    isFullPlayerVisible = showFullPlayer,
-                                    onBarClick = {
-                                        openPlayerInLyricsMode = false
-                                        showFullPlayer = true
-                                    },
-                                    onPlayPauseClick = { viewModel.togglePlayPause() },
-                                    onNextClick = { viewModel.skipNext() },
-                                    onAudioOutputClick = { showAudioOutputSheet = true }
-                                )
+                                AnimatedVisibility(
+                                    visible = playbackState.currentTrack != null,
+                                    enter = slideInVertically(
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    ) { it / 2 } + fadeIn(tween(220)),
+                                    exit = slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(160))
+                                ) {
+                                    MiniPlayerBar(
+                                        playbackState = playbackState,
+                                        audioOutputState = audioOutputState,
+                                        youTubePlayerHolder = youTubePlayerHolder,
+                                        isFullPlayerVisible = showFullPlayer,
+                                        onBarClick = {
+                                            openPlayerInLyricsMode = false
+                                            showFullPlayer = true
+                                        },
+                                        onPlayPauseClick = { viewModel.togglePlayPause() },
+                                        onNextClick = { viewModel.skipNext() },
+                                        onAudioOutputClick = { showAudioOutputSheet = true }
+                                    )
+                                }
                             NavigationBar(
                                 containerColor = MaterialTheme.colorScheme.surface,
                                 windowInsets = WindowInsets(0, 0, 0, 0)
                             ) {
                                 AppTab.entries.forEach { tab ->
                                     val selected = currentRoute == tab.route
+                                    val iconScale by animateFloatAsState(
+                                        targetValue = if (selected) 1.14f else 1.0f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        ),
+                                        label = "navIconScale_${tab.route}"
+                                    )
                                     val tabLabel = when (tab) {
                                         AppTab.HOME -> appStrings.navHome
                                         AppTab.EXPLORE -> appStrings.navExplore
@@ -612,7 +744,8 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                                         icon = {
                                             Icon(
                                                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tabLabel
+                                                contentDescription = tabLabel,
+                                                modifier = Modifier.scale(iconScale)
                                             )
                                         },
                                         label = {
@@ -682,7 +815,23 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         NavHost(
                             navController = navController,
-                            startDestination = AppTab.HOME.route
+                            startDestination = AppTab.HOME.route,
+                            enterTransition = {
+                                fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 14 }
+                            },
+                            exitTransition = {
+                                fadeOut(tween(180, easing = FastOutLinearInEasing)) +
+                                    slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 16 }
+                            },
+                            popEnterTransition = {
+                                fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 14 }
+                            },
+                            popExitTransition = {
+                                fadeOut(tween(180, easing = FastOutLinearInEasing)) +
+                                    slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 14 }
+                            }
                         ) {
                             composable(AppTab.HOME.route) {
                                 HomeScreen(
@@ -702,6 +851,7 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                                     onDownloadUpdate = handleDownloadUpdate,
                                     onGoogleSignInClick = onConnectOwnerGoogleClick,
                                     onYouTubeSignInClick = { showYouTubeSignInDialog = true },
+                                    onPlayYouTubeLink = viewModel::playYouTubeLink,
                                     onToggleOfflineMode = viewModel::setOfflineOnlyMode,
                                     onOpenAudioOutput = {
                                         viewModel.refreshAudioDevices()
@@ -772,6 +922,8 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                                     isYouTubeSignedIn = youtubeEmbedState.isYouTubeSignedIn,
                                     onGoogleSignInClick = onConnectOwnerGoogleClick,
                                     onYouTubeSignInClick = { showYouTubeSignInDialog = true },
+                                    onVoiceSearchClick = launchGoogleVoiceSearch,
+                                    onPlayYouTubeLink = viewModel::playYouTubeLink,
                                     onSearchOnline = viewModel::searchOnlineMusic,
                                     onClearOnlineSearch = viewModel::clearOnlineSearch,
                                     onPlayTrack = viewModel::playTrack,
@@ -882,30 +1034,50 @@ private fun SoundPulseApp(user: FirebaseUser?) {
                         }
 
                         if (isExpandedWidth && !isSettingsRoute) {
-                            MiniPlayerBar(
-                                playbackState = playbackState,
-                                audioOutputState = audioOutputState,
-                                youTubePlayerHolder = youTubePlayerHolder,
-                                isFullPlayerVisible = showFullPlayer,
-                                onBarClick = {
-                                    openPlayerInLyricsMode = false
-                                    showFullPlayer = true
-                                },
-                                onPlayPauseClick = { viewModel.togglePlayPause() },
-                                onNextClick = { viewModel.skipNext() },
-                                onAudioOutputClick = { showAudioOutputSheet = true },
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = playbackState.currentTrack != null,
+                                enter = slideInVertically(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                ) { it / 2 } + fadeIn(tween(220)),
+                                exit = slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(160)),
                                 modifier = Modifier.align(Alignment.BottomCenter)
-                            )
+                            ) {
+                                MiniPlayerBar(
+                                    playbackState = playbackState,
+                                    audioOutputState = audioOutputState,
+                                    youTubePlayerHolder = youTubePlayerHolder,
+                                    isFullPlayerVisible = showFullPlayer,
+                                    onBarClick = {
+                                        openPlayerInLyricsMode = false
+                                        showFullPlayer = true
+                                    },
+                                    onPlayPauseClick = { viewModel.togglePlayPause() },
+                                    onNextClick = { viewModel.skipNext() },
+                                    onAudioOutputClick = { showAudioOutputSheet = true }
+                                )
+                            }
                         }
                     }
                 }
             }
             }
 
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showFullPlayer && playbackState.currentTrack != null,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                enter = slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    initialOffsetY = { it }
+                ) + fadeIn(tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = tween(260)),
+                exit = slideOutVertically(
+                    animationSpec = tween(240, easing = FastOutLinearInEasing),
+                    targetOffsetY = { it }
+                ) + fadeOut(tween(190)) + scaleOut(targetScale = 0.96f, animationSpec = tween(200)),
                 modifier = Modifier.fillMaxSize()
             ) {
                 val activeTrack = playbackState.currentTrack

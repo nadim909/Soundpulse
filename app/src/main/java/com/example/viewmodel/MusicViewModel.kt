@@ -611,6 +611,23 @@ class MusicViewModel(
             clearOnlineSearch()
             return
         }
+        val directVideoId = OnlineMusicRepository.extractYouTubeVideoId(trimmed)
+        if (directVideoId != null && (trimmed.contains("youtu", ignoreCase = true) || trimmed.length == 11)) {
+            viewModelScope.launch {
+                _isSearchingOnline.value = true
+                _onlineSearchError.value = null
+                onlineMusicRepo.resolveYouTubeTrackFromUrl(trimmed)
+                    .onSuccess { track ->
+                        _onlineSearchResults.value = listOf(track)
+                        playbackController.updateKnownTracks(listOf(track))
+                    }
+                    .onFailure { err ->
+                        _onlineSearchError.value = err.localizedMessage ?: "Failed to load YouTube link"
+                    }
+                _isSearchingOnline.value = false
+            }
+            return
+        }
         viewModelScope.launch {
             _isSearchingOnline.value = true
             _onlineSearchError.value = null
@@ -624,6 +641,164 @@ class MusicViewModel(
                 }
             _isSearchingOnline.value = false
         }
+    }
+
+    fun playYouTubeLink(rawInput: String) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) {
+            _snackbarMessage.value = "Paste a valid YouTube or YouTube Music link first"
+            return
+        }
+        viewModelScope.launch {
+            _isSearchingOnline.value = true
+            _onlineSearchError.value = null
+            onlineMusicRepo.resolveYouTubeTrackFromUrl(trimmed)
+                .onSuccess { track ->
+                    val mergedQueue = (listOf(track) + _trendingOnlineTracks.value).distinctBy { it.id }
+                    _onlineSearchResults.value = listOf(track)
+                    playbackController.updateKnownTracks(listOf(track))
+                    playTrack(track, mergedQueue)
+                    _snackbarMessage.value = "Playing YouTube link: ${track.title}"
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Unsupported YouTube link"
+                    _onlineSearchError.value = msg
+                    _snackbarMessage.value = msg
+                }
+            _isSearchingOnline.value = false
+        }
+    }
+
+    fun playFromVoiceQuery(rawQuery: String) {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty()) {
+            _snackbarMessage.value = "No voice song query detected"
+            return
+        }
+        if (OnlineMusicRepository.extractYouTubeVideoId(trimmed) != null &&
+            trimmed.contains("youtu", ignoreCase = true)
+        ) {
+            playYouTubeLink(trimmed)
+            return
+        }
+
+        val cleanQuery = cleanVoiceSongQuery(trimmed).ifBlank { trimmed }
+        val localTracks = allPlayableTracks.value
+        val localMatches = findBestLocalVoiceMatches(cleanQuery, localTracks)
+
+        viewModelScope.launch {
+            if (offlineOnlyMode.value) {
+                val bestLocal = localMatches.firstOrNull()
+                if (bestLocal != null) {
+                    playTrack(bestLocal, localMatches + localTracks.filterNot { it in localMatches })
+                    _snackbarMessage.value = "Voice playing offline: ${bestLocal.title}"
+                } else {
+                    _snackbarMessage.value = "No offline song found for \"$cleanQuery\""
+                }
+                return@launch
+            }
+
+            // If a local track has a strong exact/prefix title match, play it immediately
+            val topLocal = localMatches.firstOrNull()
+            val hasStrongLocalMatch = topLocal != null && (
+                topLocal.title.equals(cleanQuery, ignoreCase = true) ||
+                    topLocal.title.contains(cleanQuery, ignoreCase = true)
+                )
+            if (hasStrongLocalMatch && topLocal != null && !isYouTubeApiKeyConfigured) {
+                playTrack(topLocal, localMatches + localTracks.filterNot { it in localMatches })
+                _snackbarMessage.value = "Voice playing: ${topLocal.title}"
+                return@launch
+            }
+
+            _isSearchingOnline.value = true
+            _onlineSearchError.value = null
+            val onlineResult = onlineMusicRepo.searchOnlineSongs(cleanQuery)
+            _isSearchingOnline.value = false
+
+            onlineResult.onSuccess { tracks ->
+                if (tracks.isNotEmpty()) {
+                    _onlineSearchResults.value = tracks
+                    playbackController.updateKnownTracks(tracks)
+                    val first = tracks.first()
+                    playTrack(first, tracks)
+                    _snackbarMessage.value = "Voice playing: ${first.title}"
+                    return@launch
+                }
+            }
+
+            if (topLocal != null) {
+                playTrack(topLocal, localMatches + localTracks.filterNot { it in localMatches })
+                _snackbarMessage.value = "Voice playing phone song: ${topLocal.title}"
+            } else {
+                val errMsg = onlineResult.exceptionOrNull()?.localizedMessage
+                    ?: "No song matched \"$cleanQuery\""
+                _onlineSearchError.value = errMsg
+                _snackbarMessage.value = errMsg
+            }
+        }
+    }
+
+    private fun cleanVoiceSongQuery(raw: String): String {
+        var text = raw.trim()
+        val prefixes = listOf(
+            "play the song ",
+            "play song ",
+            "listen to ",
+            "search for ",
+            "search ",
+            "play ",
+            "গান শোনাও ",
+            "গান প্লে করো ",
+            "গান বাজাও ",
+            "প্লে করো ",
+            "প্লে ",
+            "শোনাও ",
+            "বাজাও "
+        )
+        var changed = true
+        while (changed) {
+            changed = false
+            for (prefix in prefixes) {
+                if (text.startsWith(prefix, ignoreCase = true)) {
+                    text = text.substring(prefix.length).trim()
+                    changed = true
+                }
+            }
+        }
+        val suffixes = listOf(
+            " on soundpulse",
+            " in soundpulse",
+            " song",
+            " music",
+            " গান",
+            " শোনাও",
+            " বাজাও",
+            " প্লে করো"
+        )
+        for (suffix in suffixes) {
+            if (text.endsWith(suffix, ignoreCase = true) && text.length > suffix.length + 1) {
+                text = text.substring(0, text.length - suffix.length).trim()
+            }
+        }
+        return text
+    }
+
+    private fun findBestLocalVoiceMatches(query: String, tracks: List<Track>): List<Track> {
+        if (tracks.isEmpty() || query.isBlank()) return emptyList()
+        val tokens = query.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
+        return tracks.mapNotNull { track ->
+            val title = track.title.lowercase()
+            val artist = track.artist.lowercase()
+            var score = 0
+            if (title == query.lowercase()) score += 100
+            if (title.contains(query.lowercase())) score += 45
+            if (artist.contains(query.lowercase())) score += 25
+            tokens.forEach { token ->
+                if (title.contains(token)) score += 12
+                if (artist.contains(token)) score += 8
+            }
+            if (score > 0) track to score else null
+        }.sortedByDescending { it.second }.map { it.first }
     }
 
     fun clearOnlineSearch() {

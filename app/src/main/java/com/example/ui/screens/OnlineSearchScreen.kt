@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,22 +28,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,10 +65,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.example.data.remote.OnlineMusicRepository
 import com.example.media.PlaybackUiState
 import com.example.model.Track
 import com.example.ui.components.TrackRow
@@ -93,6 +109,8 @@ fun OnlineSearchScreen(
     isYouTubeSignedIn: Boolean = false,
     onGoogleSignInClick: () -> Unit = {},
     onYouTubeSignInClick: () -> Unit = {},
+    onVoiceSearchClick: () -> Unit = {},
+    onPlayYouTubeLink: (String) -> Unit = {},
     onSearchOnline: (String) -> Unit,
     onClearOnlineSearch: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
@@ -102,8 +120,18 @@ fun OnlineSearchScreen(
     onOpenSettings: () -> Unit
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
+    val clipboardManager = LocalClipboardManager.current
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf(SearchSourceFilter.ALL) }
+    var showYouTubeLinkDialog by remember { mutableStateOf(false) }
+    var linkDraft by rememberSaveable { mutableStateOf("") }
+    val detectedLinkVideoId = remember(searchQuery) {
+        if (searchQuery.contains("youtu", ignoreCase = true)) {
+            OnlineMusicRepository.extractYouTubeVideoId(searchQuery)
+        } else {
+            null
+        }
+    }
 
     val submitSearch: (String) -> Unit = { query ->
         val trimmed = query.trim()
@@ -259,14 +287,28 @@ fun OnlineSearchScreen(
                             onClearOnlineSearch()
                         }
                     },
-                    placeholder = { Text("Search YouTube & local songs...") },
+                    placeholder = { Text("Search songs or paste YouTube link...") },
                     leadingIcon = {
                         Icon(Icons.Rounded.Search, contentDescription = "Search music")
                     },
                     trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = clearAllSearch) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = clearAllSearch) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                                }
+                            }
+                            IconButton(
+                                onClick = onVoiceSearchClick,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("search_voice_mic_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = "Voice search with Google",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     },
@@ -298,6 +340,82 @@ fun OnlineSearchScreen(
                         Text("Search")
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = detectedLinkVideoId != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                            Text(
+                                text = "YouTube link detected",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                onPlayYouTubeLink(searchQuery)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Play Link")
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    val clip = clipboardManager.getText()?.text.orEmpty().trim()
+                    if (OnlineMusicRepository.extractYouTubeVideoId(clip) != null) {
+                        linkDraft = clip
+                    }
+                    showYouTubeLinkDialog = true
+                },
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("search_youtube_link_pill")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Link,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Paste & Play YouTube Link", maxLines = 1, softWrap = false)
             }
         }
 
@@ -473,7 +591,8 @@ fun OnlineSearchScreen(
                             onPlayClick = { onPlayTrack(track, onlineSearchResults) },
                             onLikeClick = { onToggleLike(track) },
                             onDownloadClick = { onDownloadClick(track) },
-                            onAddToPlaylistClick = { onAddToPlaylistClick(track) }
+                            onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                            modifier = Modifier.animateItem()
                         )
                     }
                 }
@@ -517,7 +636,8 @@ fun OnlineSearchScreen(
                         onPlayClick = { onPlayTrack(track, trendingOnlineTracks) },
                         onLikeClick = { onToggleLike(track) },
                         onDownloadClick = { onDownloadClick(track) },
-                        onAddToPlaylistClick = { onAddToPlaylistClick(track) }
+                        onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                        modifier = Modifier.animateItem()
                     )
                 }
             }
@@ -581,11 +701,68 @@ fun OnlineSearchScreen(
                         onPlayClick = { onPlayTrack(track, localMatches) },
                         onLikeClick = { onToggleLike(track) },
                         onDownloadClick = { onDownloadClick(track) },
-                        onAddToPlaylistClick = { onAddToPlaylistClick(track) }
+                        onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                        modifier = Modifier.animateItem()
                     )
                 }
             }
         }
+    }
+
+    if (showYouTubeLinkDialog) {
+        AlertDialog(
+            onDismissRequest = { showYouTubeLinkDialog = false },
+            title = { Text("Play YouTube Link") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Paste any youtube.com, youtu.be, music.youtube.com, or Shorts URL to stream it directly in SoundPulse.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = linkDraft,
+                        onValueChange = { linkDraft = it },
+                        placeholder = { Text("https://youtu.be/... or youtube.com/watch?v=...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(
+                        onClick = {
+                            val clip = clipboardManager.getText()?.text.orEmpty().trim()
+                            if (clip.isNotBlank()) linkDraft = clip
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Paste from Clipboard")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showYouTubeLinkDialog = false
+                        searchQuery = linkDraft.trim()
+                        onPlayYouTubeLink(linkDraft)
+                    },
+                    enabled = OnlineMusicRepository.extractYouTubeVideoId(linkDraft) != null,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Play Now")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showYouTubeLinkDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

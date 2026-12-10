@@ -1,9 +1,28 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +32,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,10 +45,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -37,6 +59,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
@@ -45,23 +68,34 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.remote.OnlineMusicRepository
 import com.example.media.AudioOutputState
 import com.example.media.PlaybackUiState
 import com.example.model.AppReleaseInfo
@@ -94,6 +128,7 @@ fun HomeScreen(
     onDownloadUpdate: (AppReleaseInfo) -> Unit,
     onGoogleSignInClick: () -> Unit = {},
     onYouTubeSignInClick: () -> Unit = {},
+    onPlayYouTubeLink: (String) -> Unit = {},
     onToggleOfflineMode: (Boolean) -> Unit,
     onOpenAudioOutput: () -> Unit,
     onOpenEqualizer: () -> Unit,
@@ -111,7 +146,24 @@ fun HomeScreen(
     onAddToQueueClick: (Track) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
+    val clipboardManager = LocalClipboardManager.current
     val displayTracks = allTracks
+    var showYouTubeLinkDialog by remember { mutableStateOf(false) }
+    var linkDraft by rememberSaveable { mutableStateOf("") }
+
+    val homeTransition = rememberInfiniteTransition(label = "homePulse")
+    val logoPulseScale by homeTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (playbackState.playing) 1.07f else 1f,
+        animationSpec = infiniteRepeatable(tween(950), RepeatMode.Reverse),
+        label = "logoScale"
+    )
+    val heroGlowAlpha by homeTransition.animateFloat(
+        initialValue = 0.22f,
+        targetValue = if (playbackState.playing) 0.58f else 0.28f,
+        animationSpec = infiniteRepeatable(tween(1300), RepeatMode.Reverse),
+        label = "heroGlow"
+    )
 
     LazyColumn(
         contentPadding = PaddingValues(bottom = 148.dp),
@@ -137,13 +189,17 @@ fun HomeScreen(
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
+                                .graphicsLayer {
+                                    scaleX = logoPulseScale
+                                    scaleY = logoPulseScale
+                                }
                                 .clip(RoundedCornerShape(14.dp))
                                 .border(
-                                    width = 1.2.dp,
+                                    width = 1.4.dp,
                                     brush = Brush.linearGradient(
                                         listOf(
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = heroGlowAlpha),
+                                            MaterialTheme.colorScheme.secondary.copy(alpha = heroGlowAlpha)
                                         )
                                     ),
                                     shape = RoundedCornerShape(14.dp)
@@ -397,35 +453,146 @@ fun HomeScreen(
         // Modern Hero Studio Card (Now Playing Spotlight OR Studio Quick-Mix)
         item {
             val activeTrack = playbackState.currentTrack
-            if (activeTrack != null) {
-                NowPlayingHeroCard(
-                    track = activeTrack,
-                    playbackState = playbackState,
-                    audioOutputState = audioOutputState,
-                    lyricsState = lyricsState,
-                    onCardClick = onOpenFullPlayer,
-                    onOpenLyrics = onOpenLyrics,
-                    onPlayPauseClick = onPlayPause,
-                    onNextClick = onSkipNext,
-                    onOpenEqualizer = onOpenEqualizer,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            } else if (displayTracks.isNotEmpty()) {
-                StudioMixHeroCard(
-                    trackCount = displayTracks.size,
-                    eqLabel = if (playbackState.equalizerState.enabled) {
-                        playbackState.equalizerState.preset.label
-                    } else {
-                        "EQ Bypassed"
-                    },
-                    onShufflePlay = {
-                        val shuffled = displayTracks.shuffled()
-                        onPlayTrack(shuffled.first(), shuffled)
-                    },
-                    onPlayAll = { onPlayTrack(displayTracks.first(), displayTracks) },
-                    onOpenEqualizer = onOpenEqualizer,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+            AnimatedContent(
+                targetState = activeTrack,
+                transitionSpec = {
+                    (fadeIn(tween(260)) + scaleIn(initialScale = 0.96f, animationSpec = tween(260)))
+                        .togetherWith(fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)))
+                },
+                label = "homeHeroSwitch"
+            ) { track ->
+                if (track != null) {
+                    NowPlayingHeroCard(
+                        track = track,
+                        playbackState = playbackState,
+                        audioOutputState = audioOutputState,
+                        lyricsState = lyricsState,
+                        glowAlpha = heroGlowAlpha,
+                        onCardClick = onOpenFullPlayer,
+                        onOpenLyrics = onOpenLyrics,
+                        onPlayPauseClick = onPlayPause,
+                        onNextClick = onSkipNext,
+                        onOpenEqualizer = onOpenEqualizer,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                } else if (displayTracks.isNotEmpty()) {
+                    StudioMixHeroCard(
+                        trackCount = displayTracks.size,
+                        eqLabel = if (playbackState.equalizerState.enabled) {
+                            playbackState.equalizerState.preset.label
+                        } else {
+                            "EQ Bypassed"
+                        },
+                        onShufflePlay = {
+                            val shuffled = displayTracks.shuffled()
+                            onPlayTrack(shuffled.first(), shuffled)
+                        },
+                        onPlayAll = { onPlayTrack(displayTracks.first(), displayTracks) },
+                        onOpenEqualizer = onOpenEqualizer,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            }
+        }
+
+        // Sleek YouTube Link Quick-Play Bar
+        item {
+            val linkInteraction = remember { MutableInteractionSource() }
+            val isLinkPressed by linkInteraction.collectIsPressedAsState()
+            val linkScale by animateFloatAsState(
+                targetValue = if (isLinkPressed) 0.97f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "ytLinkScale"
+            )
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .graphicsLayer {
+                        scaleX = linkScale
+                        scaleY = linkScale
+                    }
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            )
+                        ),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(
+                        interactionSource = linkInteraction,
+                        indication = LocalIndication.current,
+                        onClick = {
+                            val clip = clipboardManager.getText()?.text.orEmpty().trim()
+                            if (OnlineMusicRepository.extractYouTubeVideoId(clip) != null) {
+                                linkDraft = clip
+                            }
+                            showYouTubeLinkDialog = true
+                        }
+                    )
+                    .testTag("home_youtube_link_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Play YouTube Link",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "Paste a YouTube or YT Music URL to stream",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = "Paste",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -645,10 +812,67 @@ fun HomeScreen(
                     onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                     onPlayNextClick = { onPlayNextClick(track) },
                     onAddToQueueClick = { onAddToQueueClick(track) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .animateItem()
                 )
             }
         }
+    }
+
+    if (showYouTubeLinkDialog) {
+        AlertDialog(
+            onDismissRequest = { showYouTubeLinkDialog = false },
+            title = { Text("Play YouTube Link") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Paste any youtube.com, youtu.be, music.youtube.com, or Shorts link to stream it inside SoundPulse.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = linkDraft,
+                        onValueChange = { linkDraft = it },
+                        placeholder = { Text("https://youtu.be/... or youtube.com/watch?v=...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(
+                        onClick = {
+                            val clip = clipboardManager.getText()?.text.orEmpty().trim()
+                            if (clip.isNotBlank()) linkDraft = clip
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Paste from Clipboard")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showYouTubeLinkDialog = false
+                        onPlayYouTubeLink(linkDraft)
+                    },
+                    enabled = OnlineMusicRepository.extractYouTubeVideoId(linkDraft) != null,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Play Now")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showYouTubeLinkDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
@@ -658,6 +882,7 @@ private fun NowPlayingHeroCard(
     playbackState: PlaybackUiState,
     audioOutputState: AudioOutputState,
     lyricsState: LyricsUiState,
+    glowAlpha: Float,
     onCardClick: () -> Unit,
     onOpenLyrics: () -> Unit,
     onPlayPauseClick: () -> Unit,
@@ -665,9 +890,23 @@ private fun NowPlayingHeroCard(
     onOpenEqualizer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val heroInteraction = remember { MutableInteractionSource() }
+    val isHeroPressed by heroInteraction.collectIsPressedAsState()
+    val heroScale by animateFloatAsState(
+        targetValue = if (isHeroPressed) 0.98f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "heroPressScale"
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = heroScale
+                scaleY = heroScale
+            }
             .clip(RoundedCornerShape(24.dp))
             .background(
                 Brush.linearGradient(
@@ -679,16 +918,20 @@ private fun NowPlayingHeroCard(
                 )
             )
             .border(
-                width = 1.dp,
+                width = 1.2.dp,
                 brush = Brush.linearGradient(
                     listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+                        MaterialTheme.colorScheme.primary.copy(alpha = glowAlpha),
+                        MaterialTheme.colorScheme.secondary.copy(alpha = glowAlpha * 0.85f)
                     )
                 ),
                 shape = RoundedCornerShape(24.dp)
             )
-            .clickable(onClick = onCardClick)
+            .clickable(
+                interactionSource = heroInteraction,
+                indication = LocalIndication.current,
+                onClick = onCardClick
+            )
             .padding(16.dp)
     ) {
         Column {
@@ -731,47 +974,59 @@ private fun NowPlayingHeroCard(
             Spacer(modifier = Modifier.height(12.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TrackArtwork(
-                    track = track,
-                    contentDescription = track.title,
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "EQ: ${if (playbackState.equalizerState.enabled) playbackState.equalizerState.preset.label.substringBefore(" ") else "Off"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.clickable(onClick = onOpenEqualizer)
+                AnimatedContent(
+                    targetState = track,
+                    transitionSpec = {
+                        (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 6 })
+                            .togetherWith(fadeOut(tween(150)) + slideOutHorizontally(tween(150)) { -it / 6 })
+                    },
+                    modifier = Modifier.weight(1f),
+                    label = "heroTrackSlide"
+                ) { current ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TrackArtwork(
+                            track = current,
+                            contentDescription = current.title,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(14.dp))
                         )
-                        Text(
-                            text = "· Synced Lyrics",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.clickable(onClick = onOpenLyrics)
-                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = current.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = current.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "EQ: ${if (playbackState.equalizerState.enabled) playbackState.equalizerState.preset.label.substringBefore(" ") else "Off"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.clickable(onClick = onOpenEqualizer)
+                                )
+                                Text(
+                                    text = "· Synced Lyrics",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.clickable(onClick = onOpenLyrics)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -783,10 +1038,19 @@ private fun NowPlayingHeroCard(
                     ),
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(
-                        imageVector = if (playbackState.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (playbackState.playing) "Pause" else "Play"
-                    )
+                    AnimatedContent(
+                        targetState = playbackState.playing,
+                        transitionSpec = {
+                            (scaleIn(initialScale = 0.72f, animationSpec = tween(180)) + fadeIn(tween(150)))
+                                .togetherWith(scaleOut(targetScale = 0.72f, animationSpec = tween(140)) + fadeOut(tween(140)))
+                        },
+                        label = "heroPlayPauseIcon"
+                    ) { playingNow ->
+                        Icon(
+                            imageVector = if (playingNow) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playingNow) "Pause" else "Play"
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onNextClick,
@@ -974,12 +1238,30 @@ private fun StudioQuickTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tileInteraction = remember { MutableInteractionSource() }
+    val isPressed by tileInteraction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "quickTileScale"
+    )
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(16.dp),
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = tileInteraction,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Box(
@@ -1022,13 +1304,31 @@ private fun QuickHistoryCard(
     isPlaying: Boolean,
     onClick: () -> Unit
 ) {
+    val cardInteraction = remember { MutableInteractionSource() }
+    val isPressed by cardInteraction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "historyCardScale"
+    )
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .width(148.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Box(

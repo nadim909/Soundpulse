@@ -1,7 +1,20 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -328,7 +342,22 @@ fun ExploreScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        if (filteredSortedTracks.isEmpty()) {
+        val exploreViewKey = when {
+            filteredSortedTracks.isEmpty() -> "empty"
+            folderViewMode && selectedFolderName == null -> "folders"
+            else -> "tracks_${selectedFolderName.orEmpty()}"
+        }
+
+        AnimatedContent(
+            targetState = exploreViewKey,
+            transitionSpec = {
+                (fadeIn(tween(220)) + slideInHorizontally(tween(240)) { it / 14 })
+                    .togetherWith(fadeOut(tween(150)) + slideOutHorizontally(tween(180)) { -it / 16 })
+            },
+            modifier = Modifier.weight(1f),
+            label = "exploreModeTransition"
+        ) { viewKey ->
+        if (viewKey == "empty") {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(18.dp),
@@ -363,7 +392,7 @@ fun ExploreScreen(
                     )
                 }
             }
-        } else if (folderViewMode && selectedFolderName == null) {
+        } else if (viewKey == "folders") {
             LazyColumn(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 148.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -381,13 +410,32 @@ fun ExploreScreen(
                     )
                 }
                 items(folderGroups, key = { it.name }) { folder ->
+                    val folderInteraction = remember { MutableInteractionSource() }
+                    val isFolderPressed by folderInteraction.collectIsPressedAsState()
+                    val folderScale by animateFloatAsState(
+                        targetValue = if (isFolderPressed) 0.97f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "folderPress_${folder.name}"
+                    )
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem()
+                            .graphicsLayer {
+                                scaleX = folderScale
+                                scaleY = folderScale
+                            }
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { selectedFolderName = folder.name }
+                            .clickable(
+                                interactionSource = folderInteraction,
+                                indication = LocalIndication.current,
+                                onClick = { selectedFolderName = folder.name }
+                            )
                             .testTag("folder_row_${folder.name}")
                     ) {
                         Row(
@@ -524,10 +572,12 @@ fun ExploreScreen(
                         onDownloadClick = { onDownloadClick(track) },
                         onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                         onPlayNextClick = { onPlayNextClick(track) },
-                        onAddToQueueClick = { onAddToQueueClick(track) }
+                        onAddToQueueClick = { onAddToQueueClick(track) },
+                        modifier = Modifier.animateItem()
                     )
                 }
             }
+        }
         }
     }
 }

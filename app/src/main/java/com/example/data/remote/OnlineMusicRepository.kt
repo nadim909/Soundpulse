@@ -133,6 +133,89 @@ class OnlineMusicRepository(
         }
     }
 
+    suspend fun resolveYouTubeTrackFromUrl(rawInput: String): Result<Track> =
+        withContext(Dispatchers.IO) {
+            val videoId = extractYouTubeVideoId(rawInput)
+                ?: return@withContext Result.failure(
+                    IllegalArgumentException("Could not find a valid YouTube video or music link.")
+                )
+            val coverKeys = listOf("midnight_synth", "velvet_echoes", "cyber_drift", "ambient_horizon")
+            val fallbackCoverKey = coverKeys[(videoId.hashCode().absoluteValue) % coverKeys.size]
+
+            // 1) Try official YouTube Data API v3 if API key is configured
+            val apiKey = configuredApiKey()
+            if (apiKey != null) {
+                val apiTrack = runCatching {
+                    val detailsUrl = "$YOUTUBE_API_BASE/videos".toHttpUrl().newBuilder()
+                        .addQueryParameter("part", "snippet,contentDetails,status")
+                        .addQueryParameter("id", videoId)
+                        .addQueryParameter("key", apiKey)
+                        .build()
+                    val detailsJson = executeGetJson(detailsUrl.toString())
+                    parseYouTubeVideos(detailsJson.optJSONArray("items") ?: JSONArray()).firstOrNull()
+                }.getOrNull()
+                if (apiTrack != null) {
+                    return@withContext Result.success(apiTrack)
+                }
+            }
+
+            // 2) Fallback to public YouTube oEmbed metadata (no API key needed)
+            val oembedTrack = runCatching {
+                val oembedUrl = "https://www.youtube.com/oembed".toHttpUrl().newBuilder()
+                    .addQueryParameter("url", "https://www.youtube.com/watch?v=$videoId")
+                    .addQueryParameter("format", "json")
+                    .build()
+                val json = executeGetJson(oembedUrl.toString())
+                val title = decodeHtml(json.optString("title").trim()).ifBlank { "YouTube Track ($videoId)" }
+                val artist = decodeHtml(json.optString("author_name").trim())
+                    .removeSuffix(" - Topic")
+                    .trim()
+                    .ifBlank { "YouTube" }
+                val thumb = json.optString("thumbnail_url").trim()
+                    .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+                Track(
+                    id = "yt_$videoId",
+                    title = title,
+                    artist = artist,
+                    album = "YouTube Link",
+                    genre = "YouTube",
+                    mood = "Direct Link",
+                    durationSec = 210,
+                    streamUrl = "",
+                    coverKey = fallbackCoverKey,
+                    sampleRateKhz = 48.0,
+                    hiResAvailable = false,
+                    localImportedUri = null,
+                    albumArtUri = thumb,
+                    youtubeVideoId = videoId
+                )
+            }.getOrNull()
+
+            if (oembedTrack != null) {
+                return@withContext Result.success(oembedTrack)
+            }
+
+            // 3) Guaranteed playable Track fallback even when offline/oEmbed unavailable
+            Result.success(
+                Track(
+                    id = "yt_$videoId",
+                    title = "YouTube Video ($videoId)",
+                    artist = "YouTube",
+                    album = "YouTube Link",
+                    genre = "YouTube",
+                    mood = "Direct Link",
+                    durationSec = 210,
+                    streamUrl = "",
+                    coverKey = fallbackCoverKey,
+                    sampleRateKhz = 48.0,
+                    hiResAvailable = false,
+                    localImportedUri = null,
+                    albumArtUri = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                    youtubeVideoId = videoId
+                )
+            )
+        }
+
     private fun parseYouTubeVideos(items: JSONArray): List<Track> {
         val coverKeys = listOf("midnight_synth", "velvet_echoes", "cyber_drift", "ambient_horizon")
         return buildList {
@@ -225,9 +308,30 @@ class OnlineMusicRepository(
         return raw
     }
 
-    private companion object {
-        const val TAG = "OnlineMusicRepository"
-        const val YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3"
-        const val MUSIC_CATEGORY_ID = "10"
+    companion object {
+        private const val TAG = "OnlineMusicRepository"
+        private const val YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3"
+        private const val MUSIC_CATEGORY_ID = "10"
+
+        private val YT_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+        private val YT_URL_PATTERNS = listOf(
+            Regex("(?:https?://)?(?:www\\.|m\\.|music\\.)?youtu\\.be/([A-Za-z0-9_-]{11})"),
+            Regex("(?:https?://)?(?:www\\.|m\\.|music\\.)?youtube\\.com/watch\\?(?:[^#\\s]*&)?v=([A-Za-z0-9_-]{11})"),
+            Regex("(?:https?://)?(?:www\\.|m\\.|music\\.)?youtube\\.com/(?:shorts|embed|live|v)/([A-Za-z0-9_-]{11})")
+        )
+
+        fun extractYouTubeVideoId(rawInput: String): String? {
+            val trimmed = rawInput.trim()
+            if (trimmed.isEmpty()) return null
+            if (YT_ID_REGEX.matches(trimmed)) return trimmed
+            for (pattern in YT_URL_PATTERNS) {
+                val match = pattern.find(trimmed)
+                val id = match?.groupValues?.getOrNull(1)
+                if (!id.isNullOrBlank() && YT_ID_REGEX.matches(id)) {
+                    return id
+                }
+            }
+            return null
+        }
     }
 }

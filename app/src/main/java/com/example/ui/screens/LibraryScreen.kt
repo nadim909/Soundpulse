@@ -1,7 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -49,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -233,7 +240,8 @@ fun LibraryScreen(
                                 if (tracks.isNotEmpty()) {
                                     onPlayTrack(tracks.first(), tracks)
                                 }
-                            }
+                            },
+                            modifier = Modifier.animateItem()
                         )
                     }
                 }
@@ -300,7 +308,8 @@ fun LibraryScreen(
                             onPlayClick = { onPlayTrack(track, likedTracks) },
                             onLikeClick = { onToggleLike(track) },
                             onDownloadClick = { onDownloadClick(track) },
-                            onAddToPlaylistClick = { onAddToPlaylistClick(track) }
+                            onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                            modifier = Modifier.animateItem()
                         )
                     }
                 }
@@ -369,7 +378,8 @@ fun LibraryScreen(
                             onLikeClick = { onToggleLike(track) },
                             onDownloadClick = { onDownloadClick(track) },
                             onAddToPlaylistClick = { onAddToPlaylistClick(track) },
-                            subtitleOverride = "$playCount plays · ${track.artist} · ${track.genre}"
+                            subtitleOverride = "$playCount plays · ${track.artist} · ${track.genre}",
+                            modifier = Modifier.animateItem()
                         )
                     }
                 }
@@ -410,15 +420,34 @@ private fun PlaylistCard(
     cachedTrackCount: Int,
     onClick: () -> Unit,
     onToggleOffline: () -> Unit,
-    onPlayAll: () -> Unit
+    onPlayAll: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val cardInteraction = remember { MutableInteractionSource() }
+    val isPressed by cardInteraction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.97f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "playlistCardScale"
+    )
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(18.dp),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -598,7 +627,8 @@ private fun PlaylistDetailSheet(
                             onLikeClick = { onToggleLike(track) },
                             onDownloadClick = { onDownloadClick(track) },
                             onAddToPlaylistClick = { onRemoveTrack(track.id) },
-                            subtitleOverride = "${track.artist} · Tap + icon to remove"
+                            subtitleOverride = "${track.artist} · Tap + icon to remove",
+                            modifier = Modifier.animateItem()
                         )
                     }
                 }
