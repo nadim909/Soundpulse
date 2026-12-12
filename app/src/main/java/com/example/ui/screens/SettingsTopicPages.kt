@@ -888,9 +888,11 @@ internal fun SongLibraryTopicPage(
     hasAudioPermission: Boolean,
     isScanningDevice: Boolean,
     offlineTracks: List<OfflineTrackEntity>,
+    hiddenTrackCount: Int = 0,
     onScanPhoneMusic: () -> Unit,
     onImportLocalAudioClick: () -> Unit,
-    onClearDownloads: () -> Unit
+    onClearDownloads: () -> Unit,
+    onRestoreHiddenTracks: () -> Unit = {}
 ) {
     val totalOfflineMb = offlineTracks.sumOf { it.fileSizeBytes } / (1024.0 * 1024.0)
 
@@ -1008,6 +1010,22 @@ internal fun SongLibraryTopicPage(
                     Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Clear Imported Audio")
+                }
+
+                if (hiddenTrackCount > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onRestoreHiddenTracks,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("restore_hidden_tracks_button")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Restore Deleted Built-in / Hidden Songs ($hiddenTrackCount)")
+                    }
                 }
             }
         }

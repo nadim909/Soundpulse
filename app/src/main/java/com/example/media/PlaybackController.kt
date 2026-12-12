@@ -200,22 +200,26 @@ class PlaybackController(
         }
         val effectiveQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
 
-        val filteredQueue = if (offlineOnlyMode) {
-            effectiveQueue.filter { offlineFilePaths.containsKey(it.id) || it.localImportedUri != null }
-        } else {
-            effectiveQueue
+        val playableQueue = effectiveQueue.filter { candidate ->
+            hasPlayableUri(candidate) && (!offlineOnlyMode || offlineFilePaths.containsKey(candidate.id) || !candidate.localImportedUri.isNullOrBlank())
         }
 
-        if (filteredQueue.isEmpty() || filteredQueue.none { it.id == track.id }) {
+        if (playableQueue.isEmpty() || playableQueue.none { it.id == track.id }) {
             _uiState.update {
-                it.copy(errorMessage = "Offline Mode is active. Only device or imported tracks can play.")
+                it.copy(
+                    errorMessage = if (offlineOnlyMode) {
+                        "Offline Mode is active. Only device or imported tracks can play."
+                    } else {
+                        "Audio file unavailable for ${track.title}"
+                    }
+                )
             }
             return
         }
 
-        trackLookup = trackLookup + filteredQueue.associateBy { it.id }
-        val mediaItems = filteredQueue.map { toMediaItem(it) }
-        val startIndex = filteredQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        trackLookup = trackLookup + playableQueue.associateBy { it.id }
+        val mediaItems = playableQueue.map { toMediaItem(it) }
+        val startIndex = playableQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
 
         lastReportedTrackId = track.id
         onTrackStarted(track)
@@ -223,7 +227,7 @@ class PlaybackController(
         _uiState.update {
             it.copy(
                 currentTrack = track,
-                queue = filteredQueue,
+                queue = playableQueue,
                 errorMessage = null,
                 playingFromOfflineCache = offlineFilePaths.containsKey(track.id)
             )
@@ -321,6 +325,7 @@ class PlaybackController(
     }
 
     fun playNext(track: Track) {
+        if (!hasPlayableUri(track)) return
         trackLookup = trackLookup + (track.id to track)
         val controller = mediaController
         val currentQueue = _uiState.value.queue
@@ -338,6 +343,7 @@ class PlaybackController(
     }
 
     fun addToQueue(track: Track) {
+        if (!hasPlayableUri(track)) return
         trackLookup = trackLookup + (track.id to track)
         val controller = mediaController
         val currentQueue = _uiState.value.queue
@@ -397,6 +403,65 @@ class PlaybackController(
         }
     }
 
+    fun removeTrackById(trackId: String) {
+        val currentQueue = _uiState.value.queue
+        val controller = mediaController
+        val isCurrent = _uiState.value.currentTrack?.id == trackId
+        val updatedQueue = currentQueue.filterNot { it.id == trackId }
+
+        if (controller == null) {
+            if (isCurrent) {
+                _uiState.update {
+                    it.copy(
+                        currentTrack = updatedQueue.firstOrNull(),
+                        queue = updatedQueue,
+                        playing = false,
+                        positionMs = 0L
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(queue = updatedQueue) }
+            }
+            return
+        }
+
+        val indicesToRemove = buildList {
+            for (i in 0 until controller.mediaItemCount) {
+                if (controller.getMediaItemAt(i).mediaId == trackId) {
+                    add(i)
+                }
+            }
+        }
+        if (updatedQueue.isEmpty() && isCurrent) {
+            controller.stop()
+            controller.clearMediaItems()
+            _uiState.update {
+                it.copy(
+                    currentTrack = null,
+                    queue = emptyList(),
+                    playing = false,
+                    buffering = false,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    playingFromOfflineCache = false
+                )
+            }
+            return
+        }
+
+        indicesToRemove.asReversed().forEach { idx ->
+            if (idx in 0 until controller.mediaItemCount) {
+                controller.removeMediaItem(idx)
+            }
+        }
+        _uiState.update { state ->
+            state.copy(
+                currentTrack = if (isCurrent) controller.currentMediaItem?.mediaId?.let { trackLookup[it] } ?: updatedQueue.firstOrNull() else state.currentTrack,
+                queue = updatedQueue
+            )
+        }
+    }
+
     fun setEqualizerPreset(preset: EqualizerPreset) {
         val current = _uiState.value.equalizerState
         val updated = if (preset == EqualizerPreset.CUSTOM) {
@@ -436,23 +501,48 @@ class PlaybackController(
         _uiState.update { it.copy(errorMessage = null) }
     }
 
-    private fun toMediaItem(track: Track): MediaItem {
+    private fun resolvePlayableUri(track: Track): Uri? {
+        if (track.isYouTubeStream) return null
         val localPath = offlineFilePaths[track.id]
-        val uri = when {
-            localPath != null && File(localPath).exists() -> Uri.fromFile(File(localPath))
-            track.localImportedUri != null -> Uri.parse(track.localImportedUri)
-            else -> Uri.parse(track.streamUrl)
+        if (!localPath.isNullOrBlank() && File(localPath).exists()) {
+            return Uri.fromFile(File(localPath))
         }
+        val imported = track.localImportedUri?.trim()
+        if (!imported.isNullOrEmpty()) {
+            val parsed = Uri.parse(imported)
+            if (parsed.scheme == "file") {
+                val path = parsed.path
+                if (!path.isNullOrBlank() && File(path).exists()) return parsed
+            } else if (parsed != Uri.EMPTY) {
+                return parsed
+            }
+        }
+        val stream = track.streamUrl.trim()
+        if (stream.isNotEmpty()) {
+            val parsed = Uri.parse(stream)
+            if (parsed != Uri.EMPTY) return parsed
+        }
+        return null
+    }
+
+    private fun hasPlayableUri(track: Track): Boolean = resolvePlayableUri(track) != null
+
+    private fun toMediaItem(track: Track): MediaItem {
+        val uri = resolvePlayableUri(track) ?: Uri.EMPTY
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
             .setAlbumTitle(track.album)
             .setGenre(track.genre)
             .build()
+        val requestMetadata = MediaItem.RequestMetadata.Builder()
+            .setMediaUri(uri)
+            .build()
 
         return MediaItem.Builder()
             .setMediaId(track.id)
             .setUri(uri)
+            .setRequestMetadata(requestMetadata)
             .setMediaMetadata(metadata)
             .build()
     }

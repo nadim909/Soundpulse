@@ -120,6 +120,15 @@ data class Track(
     val isYouTubeStream: Boolean
         get() = !youtubeVideoId.isNullOrBlank()
 
+    val isBuiltIn: Boolean
+        get() = id.startsWith("builtin_")
+
+    val isPhoneMediaStoreTrack: Boolean
+        get() = id.startsWith("device_ms_") && !localImportedUri.isNullOrBlank()
+
+    val isImportedLocalTrack: Boolean
+        get() = id.startsWith("local_")
+
     companion object {
         fun fromSavedYouTubeMetadata(
             trackId: String,

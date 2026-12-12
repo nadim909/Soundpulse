@@ -1,15 +1,11 @@
 package com.example.ui.components
 
-import android.app.Activity
-import android.content.Intent
-import android.speech.RecognizerIntent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,8 +29,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -55,6 +51,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,7 +59,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -194,29 +190,7 @@ fun SyncedLyricsPanel(
         }
     }
     var searchQuery by remember(initialQuery) { mutableStateOf(initialQuery) }
-
-    val voiceSearchLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val spoken = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-                ?.trim()
-            if (!spoken.isNullOrBlank()) {
-                searchQuery = spoken
-                onIdentifySearch(spoken)
-            }
-        }
-    }
-
-    val launchVoiceIdentify: () -> Unit = {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say song title or sing a lyric line")
-        }
-        runCatching { voiceSearchLauncher.launch(intent) }
-    }
+    var autoAlignNonce by remember { mutableIntStateOf(0) }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Top Identified Song & Search / Sync Controls
@@ -281,17 +255,40 @@ fun SyncedLyricsPanel(
                 }
             }
 
-            IconButton(
-                onClick = launchVoiceIdentify,
+            Spacer(modifier = Modifier.width(6.dp))
+
+            Surface(
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(50),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .testTag("lyrics_voice_identify_button")
+                    .clip(RoundedCornerShape(50))
+                    .clickable {
+                        autoAlignNonce++
+                        onRetryAutoIdentify()
+                    }
+                    .testTag("lyrics_auto_identify_button")
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Mic,
-                    contentDescription = "Identify song by voice",
-                    tint = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoFixHigh,
+                        contentDescription = "Auto identify song and sync lyrics",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Auto Sync",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
 
             IconButton(
@@ -401,15 +398,18 @@ fun SyncedLyricsPanel(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Type the song title or a lyric line above, or tap the mic button to speak it.",
+                                text = "Tap Auto Sync above to match the song & align lines, or search manually.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(12.dp))
-                            TextButton(onClick = onRetryAutoIdentify) {
+                            TextButton(onClick = {
+                                autoAlignNonce++
+                                onRetryAutoIdentify()
+                            }) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Retry Auto-Identify")
+                                Text("Auto-Identify & Sync")
                             }
                         }
                     }
@@ -439,10 +439,16 @@ fun SyncedLyricsPanel(
                 )
                 val listState = rememberLazyListState()
 
-                LaunchedEffect(activeIndex, result.trackId) {
-                    if (activeIndex >= 0) {
-                        val target = (activeIndex - 2).coerceAtLeast(0)
-                        listState.animateScrollToItem(target)
+                LaunchedEffect(activeIndex, result.trackId, result.offsetMs, autoAlignNonce) {
+                    if (activeIndex >= 0 && lines.isNotEmpty()) {
+                        val visibleCount = listState.layoutInfo.visibleItemsInfo.size
+                        val leadOffset = when {
+                            visibleCount <= 2 -> 0
+                            visibleCount <= 4 -> 1
+                            else -> 2
+                        }
+                        val target = (activeIndex - leadOffset).coerceIn(0, lines.lastIndex)
+                        listState.animateScrollToItem(index = target, scrollOffset = 0)
                     }
                 }
 
@@ -484,10 +490,16 @@ fun SyncedLyricsPanel(
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { autoAlignNonce++ }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Sync,
-                            contentDescription = null,
+                            contentDescription = "Align to current singing line",
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(15.dp)
                         )
@@ -495,7 +507,7 @@ fun SyncedLyricsPanel(
                         val secOffset = result.offsetMs / 1000f
                         val sign = if (secOffset > 0.01f) "+" else ""
                         Text(
-                            text = "Sync: $sign${"%.1f".format(secOffset)}s",
+                            text = "Sync: $sign${"%.1f".format(secOffset)}s · Align",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
@@ -560,14 +572,20 @@ fun SyncedLyricsPanel(
                                     .clip(RoundedCornerShape(14.dp))
                                     .then(
                                         if (isActive) {
-                                            Modifier.background(
-                                                Brush.horizontalGradient(
-                                                    listOf(
-                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
-                                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                                            Modifier
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(
+                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                                                        )
                                                     )
                                                 )
-                                            )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                                    shape = RoundedCornerShape(14.dp)
+                                                )
                                         } else {
                                             Modifier
                                         }

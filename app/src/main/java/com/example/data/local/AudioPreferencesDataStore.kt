@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppLanguage
 import com.example.model.DownloadQuality
@@ -48,6 +49,7 @@ class AudioPreferencesDataStore(context: Context) {
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val PLAYER_GLOW_ENABLED = booleanPreferencesKey("player_glow_enabled")
         val LAST_MANUAL_THEME = stringPreferencesKey("last_manual_theme")
+        val HIDDEN_TRACK_IDS = stringSetPreferencesKey("hidden_track_ids")
     }
 
     val installIdFlow: Flow<String?> = appContext.audioPrefsDataStore.data.map { prefs ->
@@ -85,6 +87,10 @@ class AudioPreferencesDataStore(context: Context) {
 
     val playerGlowEnabled: Flow<Boolean> = appContext.audioPrefsDataStore.data.map { prefs ->
         prefs[Keys.PLAYER_GLOW_ENABLED] ?: true
+    }
+
+    val hiddenTrackIds: Flow<Set<String>> = appContext.audioPrefsDataStore.data.map { prefs ->
+        prefs[Keys.HIDDEN_TRACK_IDS] ?: emptySet()
     }
 
     val darkThemeEnabled: Flow<Boolean> = appContext.audioPrefsDataStore.data.map { prefs ->
@@ -208,6 +214,19 @@ class AudioPreferencesDataStore(context: Context) {
     suspend fun setPlayerGlowEnabled(enabled: Boolean) {
         appContext.audioPrefsDataStore.edit { prefs ->
             prefs[Keys.PLAYER_GLOW_ENABLED] = enabled
+        }
+    }
+
+    suspend fun hideTrackId(trackId: String) {
+        appContext.audioPrefsDataStore.edit { prefs ->
+            val current = prefs[Keys.HIDDEN_TRACK_IDS] ?: emptySet()
+            prefs[Keys.HIDDEN_TRACK_IDS] = current + trackId
+        }
+    }
+
+    suspend fun restoreHiddenTracks() {
+        appContext.audioPrefsDataStore.edit { prefs ->
+            prefs.remove(Keys.HIDDEN_TRACK_IDS)
         }
     }
 

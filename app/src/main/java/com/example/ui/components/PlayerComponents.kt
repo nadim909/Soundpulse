@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
-import android.os.SystemClock
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -68,6 +67,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -112,10 +112,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -131,7 +129,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -142,17 +139,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.media.AudioOutputState
 import com.example.media.AudioRouteDevice
-import com.example.media.AudioVisualizerBus
 import com.example.media.PlaybackUiState
 import com.example.media.YouTubeEmbeddedPlayerHolder
 import com.example.model.EqualizerPreset
-import com.example.model.EqualizerState
 import com.example.model.LyricsCandidate
 import com.example.model.LyricsUiState
 import com.example.model.RepeatModeOption
@@ -163,9 +158,7 @@ import com.example.model.coverDrawableForKey
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPlayerGlowEnabled
 import com.example.ui.theme.LocalPulseGlowColors
-import kotlinx.coroutines.delay
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -224,393 +217,118 @@ fun BluetoothBatteryBadge(
     }
 }
 
-enum class VisualizerDisplayStyle(val label: String) {
-    SPECTRUM("Spectrum"),
-    MIRROR("Mirror Wave"),
-    CREST("Harmonic Crest");
-
-    fun next(): VisualizerDisplayStyle = entries[(ordinal + 1) % entries.size]
-}
-
-private fun computeVisualizerLevels(
-    bandCount: Int,
-    isPlaying: Boolean,
-    isYouTubeStream: Boolean,
-    equalizerState: EqualizerState,
-    bpm: Int,
-    positionMs: Long,
-    phase: Float,
-    livePcmBands: FloatArray,
-    hasFreshPcm: Boolean
-): FloatArray {
-    val result = FloatArray(bandCount)
-    val eqBands = equalizerState.bandLevelsMb
-    for (i in 0 until bandCount) {
-        val ratio = i.toFloat() / (bandCount - 1).coerceAtLeast(1).toFloat()
-        val liveIdx = ((ratio * (livePcmBands.size - 1)).toInt()).coerceIn(0, livePcmBands.lastIndex)
-        val level = when {
-            !isPlaying -> 0.06f + 0.05f * ((sin(i * 0.7f) + 1f) * 0.5f)
-            hasFreshPcm && !isYouTubeStream -> {
-                (0.08f + livePcmBands[liveIdx] * 0.92f).coerceIn(0.08f, 1f)
-            }
-            else -> {
-                val eqIdx = (ratio * (eqBands.size - 1).coerceAtLeast(1)).toInt().coerceIn(0, eqBands.lastIndex)
-                val eqLift = if (equalizerState.enabled) {
-                    (eqBands.getOrElse(eqIdx) { 0 } / 1500f).coerceIn(-0.22f, 0.28f)
-                } else {
-                    0f
-                }
-                val bassMultiplier = if (i < bandCount / 4 && equalizerState.enabled) {
-                    1f + (equalizerState.bassBoostStrength / 1000f) * 0.35f
-                } else {
-                    1f
-                }
-                val beatRate = (bpm.coerceIn(72, 168) / 118f)
-                val t = (positionMs / 1000f) * beatRate + phase
-                val w1 = (sin(t * 2.1f + i * 0.42f) + 1f) * 0.5f
-                val w2 = (cos(t * 3.4f - i * 0.67f) + 1f) * 0.5f
-                val w3 = (sin(t * 5.2f + i * 1.15f) + 1f) * 0.5f
-                val kick = ((sin(t * 2.6f) + 1f) * 0.5f) * (1f - ratio * 0.55f)
-                ((0.14f + (w1 * 0.34f + w2 * 0.24f + w3 * 0.14f + kick * 0.22f) * bassMultiplier + eqLift)
-                    .coerceIn(0.10f, 1f))
-            }
-        }
-        result[i] = level
-    }
-    return result
-}
-
 @Composable
-fun LiveWaveformStrip(
+private fun OrbitingAlbumGlow(
+    glowStart: Color,
+    glowEnd: Color,
     isPlaying: Boolean,
-    barCount: Int = 24,
-    modifier: Modifier = Modifier,
-    isYouTubeStream: Boolean = false,
-    equalizerState: EqualizerState = EqualizerState(),
-    bpm: Int = 118,
-    positionMs: Long = 0L
-) {
-    val pcmFrame by AudioVisualizerBus.frames.collectAsStateWithLifecycle()
-    val hasFreshPcm = isPlaying && !isYouTubeStream &&
-        (SystemClock.elapsedRealtime() - pcmFrame.timestampMs) < 350L
-
-    val transition = rememberInfiniteTransition(label = "waveform")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase"
-    )
-
-    val barPrimary = MaterialTheme.colorScheme.primary
-    val barSecondary = MaterialTheme.colorScheme.secondary
-    val barTertiary = MaterialTheme.colorScheme.tertiary
-
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val slot = w / barCount
-        val levels = computeVisualizerLevels(
-            bandCount = barCount,
-            isPlaying = isPlaying,
-            isYouTubeStream = isYouTubeStream,
-            equalizerState = equalizerState,
-            bpm = bpm,
-            positionMs = positionMs,
-            phase = phase,
-            livePcmBands = pcmFrame.bands,
-            hasFreshPcm = hasFreshPcm
-        )
-        for (i in 0 until barCount) {
-            val barH = (h * levels[i]).coerceAtLeast(3f)
-            val x = slot * i + slot * 0.5f
-            val color = when {
-                i % 3 == 0 -> barPrimary
-                i % 3 == 1 -> barSecondary
-                else -> barTertiary
-            }
-            drawLine(
-                color = color.copy(alpha = if (isPlaying) 0.92f else 0.38f),
-                start = Offset(x, h / 2f - barH / 2f),
-                end = Offset(x, h / 2f + barH / 2f),
-                strokeWidth = (slot * 0.48f).coerceIn(2.5f, 7f),
-                cap = StrokeCap.Round
-            )
-        }
-    }
-}
-
-@Composable
-fun AudioSpectrumVisualizer(
-    playbackState: PlaybackUiState,
-    track: Track,
+    glowFactor: Float,
+    artworkSize: Dp,
+    cornerRadius: Dp,
     modifier: Modifier = Modifier
 ) {
-    val barCount = AudioVisualizerBus.BAND_COUNT
-    val pcmFrame by AudioVisualizerBus.frames.collectAsStateWithLifecycle()
-    val hasFreshPcm = playbackState.playing && !track.isYouTubeStream &&
-        (SystemClock.elapsedRealtime() - pcmFrame.timestampMs) < 350L
-
-    var style by rememberSaveable { mutableStateOf(VisualizerDisplayStyle.SPECTRUM) }
-    val glowEnabled = LocalPlayerGlowEnabled.current
-    val (glowStart, glowEnd) = LocalPulseGlowColors.current
-
-    val transition = rememberInfiniteTransition(label = "spectrumPhase")
-    val phase by transition.animateFloat(
+    val orbitTransition = rememberInfiniteTransition(label = "albumOrbitGlow")
+    val orbitAngle by orbitTransition.animateFloat(
         initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
+        targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            animation = tween(durationMillis = 4800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "spectrumCycle"
+        label = "orbitAngle"
+    )
+    val playIntensity by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0.52f,
+        animationSpec = tween(durationMillis = 360),
+        label = "orbitPlayIntensity"
     )
 
-    val levels = computeVisualizerLevels(
-        bandCount = barCount,
-        isPlaying = playbackState.playing,
-        isYouTubeStream = track.isYouTubeStream,
-        equalizerState = playbackState.equalizerState,
-        bpm = track.bpm,
-        positionMs = playbackState.positionMs,
-        phase = phase,
-        livePcmBands = pcmFrame.bands,
-        hasFreshPcm = hasFreshPcm
-    )
+    Canvas(modifier = modifier) {
+        val strength = (glowFactor * playIntensity).coerceIn(0f, 1f)
+        if (strength <= 0.01f) return@Canvas
 
-    val peakCaps = remember {
-        mutableStateListOf<Float>().apply {
-            repeat(barCount) { add(0.12f) }
-        }
-    }
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val rad = orbitAngle * (PI.toFloat() / 180f)
+        val cosA = cos(rad)
+        val sinA = sin(rad)
+        val orbitRadius = size.minDimension * 0.34f
 
-    LaunchedEffect(playbackState.playing, pcmFrame.timestampMs, phase) {
-        for (i in 0 until barCount) {
-            val current = levels[i]
-            val prevPeak = peakCaps[i]
-            peakCaps[i] = if (current >= prevPeak) {
-                current
-            } else {
-                (prevPeak - if (playbackState.playing) 0.022f else 0.035f).coerceAtLeast(current)
-            }
-        }
-    }
+        val p1 = Offset(cx + cosA * orbitRadius, cy + sinA * orbitRadius)
+        val p2 = Offset(cx - cosA * orbitRadius, cy - sinA * orbitRadius)
+        val p3 = Offset(cx - sinA * (orbitRadius * 0.85f), cy + cosA * (orbitRadius * 0.85f))
 
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    val tertiary = MaterialTheme.colorScheme.tertiary
+        // Orbiting ambient halos sweeping around the outside of the album artwork
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    glowStart.copy(alpha = (0.72f * strength).coerceIn(0f, 0.72f)),
+                    glowStart.copy(alpha = (0.24f * strength).coerceIn(0f, 0.28f)),
+                    Color.Transparent
+                ),
+                center = p1,
+                radius = size.minDimension * 0.36f
+            ),
+            center = p1,
+            radius = size.minDimension * 0.36f
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    glowEnd.copy(alpha = (0.64f * strength).coerceIn(0f, 0.64f)),
+                    glowEnd.copy(alpha = (0.20f * strength).coerceIn(0f, 0.24f)),
+                    Color.Transparent
+                ),
+                center = p2,
+                radius = size.minDimension * 0.34f
+            ),
+            center = p2,
+            radius = size.minDimension * 0.34f
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    glowStart.copy(alpha = (0.32f * strength).coerceIn(0f, 0.36f)),
+                    Color.Transparent
+                ),
+                center = p3,
+                radius = size.minDimension * 0.26f
+            ),
+            center = p3,
+            radius = size.minDimension * 0.26f
+        )
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f),
-        shape = RoundedCornerShape(18.dp),
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable { style = style.next() }
-            .testTag("full_player_visualizer")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (playbackState.playing) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            )
-                    )
-                    Text(
-                        text = if (hasFreshPcm) "LIVE PCM VISUALIZER" else "STUDIO VISUALIZER",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.sp,
-                            letterSpacing = 0.9.sp
-                        ),
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Text(
-                    text = "${style.label} · Tap",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    fontWeight = FontWeight.Medium,
-                    color = secondary
-                )
-            }
+        // Luminous sweeping aura hugging the rounded perimeter of the artwork
+        val artPx = artworkSize.toPx()
+        val ringPx = (artPx + 6.dp.toPx()).coerceAtMost(size.minDimension)
+        val ringTopLeft = Offset((size.width - ringPx) * 0.5f, (size.height - ringPx) * 0.5f)
+        val cornerPx = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx())
+        val sweepBrush = Brush.linearGradient(
+            colors = listOf(
+                glowStart.copy(alpha = (0.90f * strength).coerceIn(0f, 0.90f)),
+                Color.Transparent,
+                glowEnd.copy(alpha = (0.85f * strength).coerceIn(0f, 0.85f))
+            ),
+            start = p1,
+            end = p2
+        )
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-            ) {
-                val w = size.width
-                val h = size.height
-                val slot = w / barCount
-
-                when (style) {
-                    VisualizerDisplayStyle.SPECTRUM -> {
-                        val floorY = h * 0.80f
-                        val barWidth = (slot * 0.56f).coerceIn(3f, 11f)
-                        for (i in 0 until barCount) {
-                            val ratio = i.toFloat() / (barCount - 1).toFloat()
-                            val x = slot * i + (slot - barWidth) * 0.5f
-                            val barH = (floorY * levels[i]).coerceAtLeast(3f)
-                            val topY = floorY - barH
-                            val barBrush = Brush.verticalGradient(
-                                colors = listOf(
-                                    if (ratio < 0.5f) primary else tertiary,
-                                    secondary
-                                ),
-                                startY = topY,
-                                endY = floorY
-                            )
-
-                            if (glowEnabled && playbackState.playing) {
-                                drawRoundRect(
-                                    color = glowStart.copy(alpha = 0.16f * levels[i]),
-                                    topLeft = Offset(x - 1.5f, (topY - 2f).coerceAtLeast(0f)),
-                                    size = Size(barWidth + 3f, barH + 2f),
-                                    cornerRadius = CornerRadius(barWidth, barWidth)
-                                )
-                            }
-
-                            drawRoundRect(
-                                brush = barBrush,
-                                topLeft = Offset(x, topY),
-                                size = Size(barWidth, barH),
-                                cornerRadius = CornerRadius(barWidth * 0.5f, barWidth * 0.5f),
-                                alpha = if (playbackState.playing) 0.95f else 0.45f
-                            )
-
-                            // Subtle bottom reflection
-                            val reflectH = (barH * 0.24f).coerceAtMost(h - floorY - 1f)
-                            if (reflectH > 1f) {
-                                drawRoundRect(
-                                    color = secondary.copy(alpha = 0.20f),
-                                    topLeft = Offset(x, floorY + 2f),
-                                    size = Size(barWidth, reflectH),
-                                    cornerRadius = CornerRadius(barWidth * 0.4f, barWidth * 0.4f)
-                                )
-                            }
-
-                            // Floating peak-hold dot
-                            val peakY = (floorY - floorY * peakCaps[i] - 3f).coerceIn(1.5f, floorY - 2f)
-                            drawCircle(
-                                color = Color.White.copy(alpha = if (playbackState.playing) 0.88f else 0.32f),
-                                radius = (barWidth * 0.34f).coerceIn(1.5f, 3.2f),
-                                center = Offset(x + barWidth * 0.5f, peakY)
-                            )
-                        }
-                    }
-
-                    VisualizerDisplayStyle.MIRROR -> {
-                        val centerY = h * 0.5f
-                        val barWidth = (slot * 0.54f).coerceIn(3f, 10f)
-                        for (i in 0 until barCount) {
-                            val cx = slot * i + slot * 0.5f
-                            val halfH = (h * 0.46f * levels[i]).coerceAtLeast(2.5f)
-                            val col = when {
-                                i % 3 == 0 -> primary
-                                i % 3 == 1 -> secondary
-                                else -> tertiary
-                            }
-                            if (glowEnabled && playbackState.playing) {
-                                drawLine(
-                                    color = glowEnd.copy(alpha = 0.22f * levels[i]),
-                                    start = Offset(cx, centerY - halfH - 2f),
-                                    end = Offset(cx, centerY + halfH + 2f),
-                                    strokeWidth = barWidth + 4f,
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                            drawLine(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(primary, secondary, primary),
-                                    startY = centerY - halfH,
-                                    endY = centerY + halfH
-                                ),
-                                start = Offset(cx, centerY - halfH),
-                                end = Offset(cx, centerY + halfH),
-                                strokeWidth = barWidth,
-                                cap = StrokeCap.Round,
-                                alpha = if (playbackState.playing) 0.94f else 0.42f
-                            )
-                            val peakOffset = h * 0.46f * peakCaps[i]
-                            drawCircle(
-                                color = col.copy(alpha = if (playbackState.playing) 0.85f else 0.25f),
-                                radius = 2.2f,
-                                center = Offset(cx, (centerY - peakOffset - 2f).coerceAtLeast(2f))
-                            )
-                        }
-                    }
-
-                    VisualizerDisplayStyle.CREST -> {
-                        val basePath = Path()
-                        val strokePath = Path()
-                        val floorY = h * 0.94f
-                        val pts = List(barCount) { i ->
-                            val x = (i.toFloat() / (barCount - 1).toFloat()) * w
-                            val y = (floorY - (floorY * 0.86f * levels[i])).coerceAtLeast(3f)
-                            Offset(x, y)
-                        }
-                        basePath.moveTo(0f, floorY)
-                        basePath.lineTo(pts.first().x, pts.first().y)
-                        strokePath.moveTo(pts.first().x, pts.first().y)
-
-                        for (i in 0 until pts.lastIndex) {
-                            val p0 = pts[i]
-                            val p1 = pts[i + 1]
-                            val midX = (p0.x + p1.x) * 0.5f
-                            basePath.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
-                            strokePath.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
-                        }
-                        basePath.lineTo(w, floorY)
-                        basePath.close()
-
-                        drawPath(
-                            path = basePath,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    primary.copy(alpha = if (playbackState.playing) 0.42f else 0.16f),
-                                    secondary.copy(alpha = 0.08f)
-                                ),
-                                startY = 0f,
-                                endY = floorY
-                            )
-                        )
-                        if (glowEnabled && playbackState.playing) {
-                            drawPath(
-                                path = strokePath,
-                                brush = Brush.horizontalGradient(listOf(primary, secondary, tertiary)),
-                                style = Stroke(width = 7f, cap = StrokeCap.Round),
-                                alpha = 0.22f
-                            )
-                        }
-                        drawPath(
-                            path = strokePath,
-                            brush = Brush.horizontalGradient(listOf(primary, secondary, tertiary)),
-                            style = Stroke(width = 3f, cap = StrokeCap.Round),
-                            alpha = if (playbackState.playing) 0.96f else 0.45f
-                        )
-                    }
-                }
-            }
-        }
+        drawRoundRect(
+            brush = sweepBrush,
+            topLeft = ringTopLeft,
+            size = Size(ringPx, ringPx),
+            cornerRadius = cornerPx,
+            style = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round),
+            alpha = 0.30f
+        )
+        drawRoundRect(
+            brush = sweepBrush,
+            topLeft = ringTopLeft,
+            size = Size(ringPx, ringPx),
+            cornerRadius = cornerPx,
+            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+            alpha = 0.78f
+        )
     }
 }
 
@@ -667,7 +385,8 @@ fun TrackRow(
     modifier: Modifier = Modifier,
     subtitleOverride: String? = null,
     onPlayNextClick: (() -> Unit)? = null,
-    onAddToQueueClick: (() -> Unit)? = null
+    onAddToQueueClick: (() -> Unit)? = null,
+    onDeleteClick: (() -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
     var showMenu by remember { mutableStateOf(false) }
@@ -796,6 +515,20 @@ fun TrackRow(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
+                    } else if (track.isBuiltIn) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "BUILT-IN",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     } else if (track.localImportedUri != null || track.streamUrl.isBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
@@ -833,7 +566,7 @@ fun TrackRow(
                 )
             }
 
-            if (onPlayNextClick != null || onAddToQueueClick != null) {
+            if (onPlayNextClick != null || onAddToQueueClick != null || onDeleteClick != null) {
                 Box {
                     IconButton(
                         onClick = { showMenu = true },
@@ -883,6 +616,27 @@ fun TrackRow(
                                 onAddToPlaylistClick()
                             }
                         )
+                        if (onDeleteClick != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (strings.isBangla) "ডিলিট করুন" else "Delete",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    onDeleteClick()
+                                }
+                            )
+                        }
                     }
                 }
             } else {
@@ -899,6 +653,117 @@ fun TrackRow(
             }
         }
     }
+}
+
+@Composable
+fun DeleteTrackDialog(
+    track: Track,
+    onDeleteFromApp: () -> Unit,
+    onDeleteFromPhone: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isBangla = LocalAppStrings.current.isBangla
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = {
+            Text(
+                text = if (isBangla) "\"${track.title}\" ডিলিট করবেন?" else "Delete \"${track.title}\"?",
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = when {
+                        track.isPhoneMediaStoreTrack -> if (isBangla) {
+                            "এই গানটি আপনার ফোনের মেমোরিতে আছে। শুধু অ্যাপ থেকে সরাবেন নাকি ফোনের ফাইল থেকেই স্থায়ীভাবে ডিলিট করবেন?"
+                        } else {
+                            "This song is stored on your phone. Remove it from SoundPulse only, or permanently delete the audio file from phone storage?"
+                        }
+                        track.isBuiltIn -> if (isBangla) {
+                            "বিল্ট-ইন এই গানটি অ্যাপের লাইব্রেরি থেকে সরিয়ে ফেলবেন? চাইলে সেটিংস থেকে পরে আবার ফিরিয়ে আনতে পারবেন।"
+                        } else {
+                            "Remove this built-in song from SoundPulse? You can restore built-in songs anytime from Settings."
+                        }
+                        else -> if (isBangla) {
+                            "ইম্পোর্ট করা এই গানটি অ্যাপ থেকে স্থায়ীভাবে ডিলিট করবেন?"
+                        } else {
+                            "Permanently delete this imported audio song from SoundPulse?"
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (track.isPhoneMediaStoreTrack) {
+                    Button(
+                        onClick = onDeleteFromPhone,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("confirm_delete_phone_file_button")
+                    ) {
+                        Text(
+                            text = if (isBangla) "ফোনের ফাইল থেকে ডিলিট করুন" else "Delete File from Phone",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onDeleteFromApp,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("confirm_delete_app_only_button")
+                    ) {
+                        Text(
+                            text = if (isBangla) "শুধু অ্যাপ থেকে সরান" else "Remove from App Only",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!track.isPhoneMediaStoreTrack) {
+                Button(
+                    onClick = onDeleteFromApp,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_delete_app_track_button")
+                ) {
+                    Text(if (isBangla) "ডিলিট করুন" else "Delete")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(if (isBangla) "বাতিল" else "Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -1169,9 +1034,6 @@ fun FullPlayerSheet(
 
     val glowEnabled = LocalPlayerGlowEnabled.current
     val (glowStart, glowEnd) = LocalPulseGlowColors.current
-    val pcmFrame by AudioVisualizerBus.frames.collectAsStateWithLifecycle()
-    val hasFreshPcm = playbackState.playing && !track.isYouTubeStream &&
-        (SystemClock.elapsedRealtime() - pcmFrame.timestampMs) < 350L
 
     val glowTransition = rememberInfiniteTransition(label = "fullPlayerGlow")
     val glowPulse by glowTransition.animateFloat(
@@ -1188,11 +1050,10 @@ fun FullPlayerSheet(
     val bassReactive by animateFloatAsState(
         targetValue = when {
             !glowEnabled -> 0f
-            hasFreshPcm -> pcmFrame.bassEnergy
             playbackState.playing -> 0.42f * glowPulse
             else -> 0.16f
         },
-        animationSpec = tween(160),
+        animationSpec = tween(260),
         label = "bassGlowReactive"
     )
 
@@ -1292,6 +1153,7 @@ fun FullPlayerSheet(
                             val routeName = audioOutputState.activeDevice?.name ?: "Phone Speaker"
                             val sourceTag = when {
                                 track.isYouTubeStream -> "YouTube"
+                                track.isBuiltIn -> "BUILT-IN"
                                 track.localImportedUri != null && track.streamUrl.isBlank() -> "ON DEVICE"
                                 playbackState.playingFromOfflineCache -> "ON DEVICE"
                                 else -> "${playbackState.activeQuality.bitrateKbps} kbps"
@@ -1373,7 +1235,7 @@ fun FullPlayerSheet(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(164.dp)
+                                .height(132.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color.Black)
                         )
@@ -1577,13 +1439,9 @@ fun FullPlayerSheet(
                                 }
                             }
                         } else {
-                            // Album Art with soft multi-layer reactive ambient aura (no border light ring)
+                            // Album Art with smooth orbiting luminous glow around the edges
                             val artBreathScale by animateFloatAsState(
-                                targetValue = if (playbackState.playing) {
-                                    1.0f + (bassReactive * 0.025f)
-                                } else {
-                                    0.94f
-                                },
+                                targetValue = if (playbackState.playing) 1.0f else 0.94f,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
                                     stiffness = Spring.StiffnessLow
@@ -1592,37 +1450,18 @@ fun FullPlayerSheet(
                             )
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(264.dp)
+                                modifier = Modifier.size(268.dp)
                             ) {
                                 if (glowFactor > 0.01f) {
-                                    Canvas(modifier = Modifier.fillMaxSize()) {
-                                        val auraIntensity = (0.48f + bassReactive * 0.42f) * glowFactor * glowPulse
-                                        drawCircle(
-                                            brush = Brush.radialGradient(
-                                                colors = listOf(
-                                                    glowStart.copy(alpha = (auraIntensity * 0.72f).coerceIn(0f, 0.70f)),
-                                                    glowStart.copy(alpha = (auraIntensity * 0.22f).coerceIn(0f, 0.28f)),
-                                                    Color.Transparent
-                                                ),
-                                                center = Offset(size.width * 0.44f, size.height * 0.46f),
-                                                radius = size.minDimension * 0.50f
-                                            ),
-                                            center = Offset(size.width * 0.44f, size.height * 0.46f),
-                                            radius = size.minDimension * 0.50f
-                                        )
-                                        drawCircle(
-                                            brush = Brush.radialGradient(
-                                                colors = listOf(
-                                                    glowEnd.copy(alpha = (auraIntensity * 0.62f).coerceIn(0f, 0.60f)),
-                                                    Color.Transparent
-                                                ),
-                                                center = Offset(size.width * 0.62f, size.height * 0.60f),
-                                                radius = size.minDimension * 0.44f
-                                            ),
-                                            center = Offset(size.width * 0.62f, size.height * 0.60f),
-                                            radius = size.minDimension * 0.44f
-                                        )
-                                    }
+                                    OrbitingAlbumGlow(
+                                        glowStart = glowStart,
+                                        glowEnd = glowEnd,
+                                        isPlaying = playbackState.playing,
+                                        glowFactor = glowFactor,
+                                        artworkSize = 224.dp,
+                                        cornerRadius = 30.dp,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
                                 }
 
                                 Box(
@@ -1660,16 +1499,7 @@ fun FullPlayerSheet(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Interactive 24-band Audio Spectrum Visualizer
-                        AudioSpectrumVisualizer(
-                            playbackState = playbackState,
-                            track = track,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         // Real-time Synced Lyric Preview Bar
                         LiveLyricTickerBar(

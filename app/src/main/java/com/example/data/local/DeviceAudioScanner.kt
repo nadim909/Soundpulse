@@ -1,8 +1,10 @@
 package com.example.data.local
 
 import android.Manifest
+import android.app.RecoverableSecurityException
 import android.content.ContentUris
 import android.content.Context
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -14,6 +16,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.absoluteValue
+
+sealed interface PhoneDeleteResult {
+    data object Deleted : PhoneDeleteResult
+    data class RequiresUserConsent(val intentSender: IntentSender) : PhoneDeleteResult
+    data class Failed(val reason: String) : PhoneDeleteResult
+}
 
 class DeviceAudioScanner(context: Context) {
     private val appContext = context.applicationContext
@@ -136,6 +144,55 @@ class DeviceAudioScanner(context: Context) {
             Log.e(TAG, "Failed scanning device audio", e)
         }
         tracks
+    }
+
+    suspend fun deletePhoneAudioFile(track: Track): PhoneDeleteResult = withContext(Dispatchers.IO) {
+        val rawUri = track.localImportedUri
+            ?: return@withContext PhoneDeleteResult.Failed("Audio file URI not found")
+        val uri = runCatching { Uri.parse(rawUri) }.getOrNull()
+            ?: return@withContext PhoneDeleteResult.Failed("Invalid audio URI")
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val pendingIntent = MediaStore.createDeleteRequest(appContext.contentResolver, listOf(uri))
+                return@withContext PhoneDeleteResult.RequiresUserConsent(pendingIntent.intentSender)
+            }
+
+            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                return@withContext try {
+                    val deletedRows = appContext.contentResolver.delete(uri, null, null)
+                    if (deletedRows > 0) {
+                        PhoneDeleteResult.Deleted
+                    } else {
+                        PhoneDeleteResult.Failed("Audio file could not be deleted from phone")
+                    }
+                } catch (rse: RecoverableSecurityException) {
+                    PhoneDeleteResult.RequiresUserConsent(rse.userAction.actionIntent.intentSender)
+                }
+            }
+
+            val deletedRows = appContext.contentResolver.delete(uri, null, null)
+            if (deletedRows > 0) {
+                PhoneDeleteResult.Deleted
+            } else {
+                PhoneDeleteResult.Failed("Audio file could not be deleted on this Android version")
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: SecurityException) {
+            Log.w(TAG, "SecurityException deleting phone audio", e)
+            PhoneDeleteResult.Failed("Permission required to delete this file from phone storage")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed deleting phone audio", e)
+            PhoneDeleteResult.Failed(e.localizedMessage ?: "Failed to delete file from phone")
+        }
+    }
+
+    suspend fun finalizeQDeleteIfNeeded(track: Track) = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            val uri = track.localImportedUri?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return@withContext
+            runCatching { appContext.contentResolver.delete(uri, null, null) }
+        }
     }
 
     companion object {

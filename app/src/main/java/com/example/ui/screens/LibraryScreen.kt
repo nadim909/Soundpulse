@@ -81,6 +81,7 @@ fun LibraryScreen(
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
     onAddToPlaylistClick: (Track) -> Unit,
+    onDeleteTrackClick: (Track) -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     var selectedPlaylist by remember { mutableStateOf<SyncedPlaylist?>(null) }
@@ -296,6 +297,11 @@ fun LibraryScreen(
                             onPlayClick = { onPlayTrack(track, likedTracks) },
                             onLikeClick = { onToggleLike(track) },
                             onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                            onDeleteClick = if (!track.isYouTubeStream) {
+                                { onDeleteTrackClick(track) }
+                            } else {
+                                null
+                            },
                             modifier = Modifier.animateItem()
                         )
                     }
@@ -362,6 +368,11 @@ fun LibraryScreen(
                             onPlayClick = { onPlayTrack(track, historyTracks.map { it.first }) },
                             onLikeClick = { onToggleLike(track) },
                             onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                            onDeleteClick = if (!track.isYouTubeStream) {
+                                { onDeleteTrackClick(track) }
+                            } else {
+                                null
+                            },
                             subtitleOverride = "$playCount plays · ${track.artist} · ${track.genre}",
                             modifier = Modifier.animateItem()
                         )

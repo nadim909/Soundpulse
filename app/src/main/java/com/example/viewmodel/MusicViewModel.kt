@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.content.Context
+import android.content.IntentSender
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -8,10 +9,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.CreatorIdentity
 import com.example.data.local.AudioPreferencesDataStore
+import com.example.data.local.BuiltInCatalog
 import com.example.data.local.DeviceAudioScanner
 import com.example.data.local.LocalGuestLibraryRepository
 import com.example.data.local.OfflineDownloadManager
 import com.example.data.local.OfflineTrackEntity
+import com.example.data.local.PhoneDeleteResult
 import com.example.data.remote.AppTelemetryRepository
 import com.example.data.remote.LyricsRepository
 import com.example.data.remote.OnlineMusicRepository
@@ -300,11 +303,17 @@ class MusicViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
     }
 
-    // Combined scanned phone audio + downloaded/imported offline files
+    private val builtInTracks: List<Track> = BuiltInCatalog.builtInTracks(appContext)
+
+    val hiddenTrackIds: StateFlow<Set<String>> = prefsDataStore.hiddenTrackIds
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
+
+    // Combined scanned phone audio + imported local files + built-in studio songs (minus user-deleted tracks)
     val allPlayableTracks: StateFlow<List<Track>> = combine(
         offlineTracks,
-        _deviceTracks
-    ) { offline, scanned ->
+        _deviceTracks,
+        hiddenTrackIds
+    ) { offline, scanned, hidden ->
         val savedOffline = offline.map { entity ->
             Track(
                 id = entity.trackId,
@@ -318,11 +327,16 @@ class MusicViewModel(
                 coverKey = entity.coverKey,
                 hiResAvailable = false,
                 localImportedUri = "file://${entity.localFilePath}",
-                folderPath = "SoundPulse Offline"
+                folderPath = "SoundPulse Imported"
             )
         }
-        (scanned + savedOffline).distinctBy { it.id }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+        (scanned + savedOffline + builtInTracks)
+            .distinctBy { it.id }
+            .filterNot { hidden.contains(it.id) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), builtInTracks)
+
+    private val _pendingPhoneDeleteConsent = MutableStateFlow<Pair<Track, IntentSender>?>(null)
+    val pendingPhoneDeleteConsent: StateFlow<Pair<Track, IntentSender>?> = _pendingPhoneDeleteConsent.asStateFlow()
 
     private val _lyricsState = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
@@ -333,6 +347,7 @@ class MusicViewModel(
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
     init {
+        playbackController.updateKnownTracks(builtInTracks)
         viewModelScope.launch {
             telemetryRepo.registerOrHeartbeatInstall(isSignedIn = uid != null)
             if (uid != null) {
@@ -517,14 +532,17 @@ class MusicViewModel(
         }
     }
 
-    fun loadLyricsForTrack(track: Track) {
+    fun loadLyricsForTrack(track: Track, forceRefresh: Boolean = false) {
         lyricsJob?.cancel()
         val queryLabel = lyricsRepo.buildSuggestedQuery(track)
         _lyricsState.value = LyricsUiState.Loading(trackId = track.id, queryLabel = queryLabel)
         lyricsJob = viewModelScope.launch {
-            lyricsRepo.getLyricsForTrack(track)
+            lyricsRepo.getLyricsForTrack(track, forceRefresh = forceRefresh)
                 .onSuccess { result ->
                     _lyricsState.value = LyricsUiState.Loaded(result)
+                    if (forceRefresh) {
+                        _snackbarMessage.value = "Matched & synced: ${result.identifiedTitle}"
+                    }
                 }
                 .onFailure { err ->
                     _lyricsState.value = LyricsUiState.NotFound(
@@ -1296,8 +1314,70 @@ class MusicViewModel(
 
     fun removeOfflineTrack(trackId: String) {
         viewModelScope.launch {
+            playbackController.removeTrackById(trackId)
             downloadManager.removeOfflineTrack(trackId)
             _snackbarMessage.value = "Removed imported audio from SoundPulse"
+        }
+    }
+
+    fun deleteTrackFromApp(track: Track) {
+        viewModelScope.launch {
+            playbackController.removeTrackById(track.id)
+            if (track.isImportedLocalTrack) {
+                downloadManager.removeOfflineTrack(track.id)
+            } else {
+                prefsDataStore.hideTrackId(track.id)
+            }
+            _snackbarMessage.value = "Removed \"${track.title}\" from SoundPulse"
+        }
+    }
+
+    fun deleteTrackFromPhoneStorage(track: Track) {
+        if (!track.isPhoneMediaStoreTrack) {
+            deleteTrackFromApp(track)
+            return
+        }
+        viewModelScope.launch {
+            when (val result = deviceAudioScanner.deletePhoneAudioFile(track)) {
+                is PhoneDeleteResult.Deleted -> {
+                    finalizePhoneTrackRemoval(track)
+                }
+                is PhoneDeleteResult.RequiresUserConsent -> {
+                    _pendingPhoneDeleteConsent.value = track to result.intentSender
+                }
+                is PhoneDeleteResult.Failed -> {
+                    _snackbarMessage.value = result.reason
+                }
+            }
+        }
+    }
+
+    fun consumePendingPhoneDeleteConsent() {
+        _pendingPhoneDeleteConsent.value = null
+    }
+
+    fun onPhoneDeleteConsentResult(track: Track, approved: Boolean) {
+        _pendingPhoneDeleteConsent.value = null
+        if (!approved) {
+            _snackbarMessage.value = "Phone file deletion cancelled"
+            return
+        }
+        viewModelScope.launch {
+            deviceAudioScanner.finalizeQDeleteIfNeeded(track)
+            finalizePhoneTrackRemoval(track)
+        }
+    }
+
+    private fun finalizePhoneTrackRemoval(track: Track) {
+        playbackController.removeTrackById(track.id)
+        _deviceTracks.update { current -> current.filterNot { it.id == track.id } }
+        _snackbarMessage.value = "Deleted \"${track.title}\" from phone storage"
+    }
+
+    fun restoreHiddenSongs() {
+        viewModelScope.launch {
+            prefsDataStore.restoreHiddenTracks()
+            _snackbarMessage.value = "Restored built-in & hidden songs"
         }
     }
 

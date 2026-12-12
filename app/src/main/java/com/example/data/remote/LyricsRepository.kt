@@ -30,11 +30,16 @@ class LyricsRepository(context: Context) {
         .followRedirects(true)
         .build()
 
-    suspend fun getLyricsForTrack(track: Track): Result<TrackLyricsResult> = withContext(Dispatchers.IO) {
+    suspend fun getLyricsForTrack(
+        track: Track,
+        forceRefresh: Boolean = false
+    ): Result<TrackLyricsResult> = withContext(Dispatchers.IO) {
         try {
-            loadFromCache(track.id)?.let { cached ->
+            val cached = loadFromCache(track.id)
+            if (!forceRefresh && cached != null) {
                 return@withContext Result.success(cached)
             }
+            val existingOffset = cached?.offsetMs ?: 0L
 
             val identified = extractCleanIdentity(track)
             val candidates = mutableListOf<LyricsCandidate>()
@@ -59,11 +64,22 @@ class LyricsRepository(context: Context) {
                 candidates.addAll(searchLrcLib(identified.cleanTitle))
             }
 
-            val ranked = rankCandidates(candidates.distinctBy { it.id }, identified.durationSec)
+            val ranked = rankCandidates(
+                candidates = candidates.distinctBy { it.id },
+                targetTitle = identified.cleanTitle,
+                targetArtist = identified.cleanArtist,
+                targetDurationSec = identified.durationSec
+            )
             val best = ranked.firstOrNull()
 
             if (best != null) {
-                val result = buildResultFromCandidate(track, best, ranked, offsetMs = 0L, source = "LRCLIB")
+                val result = buildResultFromCandidate(
+                    track = track,
+                    candidate = best,
+                    allCandidates = ranked,
+                    offsetMs = existingOffset,
+                    source = "LRCLIB"
+                )
                 if (result.lines.isNotEmpty()) {
                     saveToCache(result)
                     return@withContext Result.success(result)
@@ -109,7 +125,12 @@ class LyricsRepository(context: Context) {
                 if (cleanQuery.isBlank()) {
                     return@withContext Result.failure(IllegalArgumentException("Enter song name or a lyric line"))
                 }
-                val candidates = rankCandidates(searchLrcLib(cleanQuery), track.durationSec)
+                val candidates = rankCandidates(
+                    candidates = searchLrcLib(cleanQuery),
+                    targetTitle = cleanQuery,
+                    targetArtist = "",
+                    targetDurationSec = track.durationSec
+                )
                 val best = candidates.firstOrNull()
                     ?: return@withContext Result.failure(NoSuchElementException("No songs or lyrics matched \"$cleanQuery\""))
 
@@ -203,14 +224,17 @@ class LyricsRepository(context: Context) {
         val isGenericArtist = rawArtist.isBlank() ||
             rawArtist.equals("Unknown Artist", ignoreCase = true) ||
             rawArtist.equals("Device Audio", ignoreCase = true) ||
+            rawArtist.equals("YouTube", ignoreCase = true) ||
             rawArtist.equals("<unknown>", ignoreCase = true)
 
-        if (isGenericArtist && rawTitle.contains(" - ")) {
-            val parts = rawTitle.split(" - ", limit = 2)
-            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
-                rawArtist = parts[0].trim()
-                rawTitle = parts[1].trim()
-            }
+        val dashSplit = when {
+            rawTitle.contains(" - ") -> rawTitle.split(" - ", limit = 2)
+            rawTitle.contains(" — ") -> rawTitle.split(" — ", limit = 2)
+            else -> emptyList()
+        }
+        if (isGenericArtist && dashSplit.size == 2 && dashSplit[0].isNotBlank() && dashSplit[1].isNotBlank()) {
+            rawArtist = dashSplit[0].trim()
+            rawTitle = dashSplit[1].trim()
         }
 
         val cleanTitle = cleanSongText(rawTitle)
@@ -236,7 +260,7 @@ class LyricsRepository(context: Context) {
                 ),
                 " "
             )
-            .replace(Regex("""\b(official\s*video|official\s*audio|nightcore|320kbps|hd|hq)\b""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""\b(official\s*video|official\s*audio|lyric\s*video|nightcore|320kbps|hd|hq)\b""", RegexOption.IGNORE_CASE), " ")
             .replace("_", " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
@@ -244,6 +268,8 @@ class LyricsRepository(context: Context) {
 
     private fun cleanArtistText(raw: String): String {
         return raw
+            .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\b(ft\.|feat\.|featuring)\b.*$""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""[,&].*$"""), "")
             .replace(Regex("""\s+"""), " ")
@@ -304,9 +330,63 @@ class LyricsRepository(context: Context) {
         )
     }
 
-    private fun rankCandidates(candidates: List<LyricsCandidate>, targetDurationSec: Int): List<LyricsCandidate> {
+    private fun rankCandidates(
+        candidates: List<LyricsCandidate>,
+        targetTitle: String,
+        targetArtist: String,
+        targetDurationSec: Int
+    ): List<LyricsCandidate> {
+        val normTitle = normalizeForMatch(targetTitle)
+        val normArtist = normalizeForMatch(targetArtist)
+        val titleTokens = normTitle.split(" ").filter { it.length > 1 }.toSet()
+        val artistTokens = normArtist.split(" ").filter { it.length > 1 }.toSet()
+
+        fun scoreCandidate(c: LyricsCandidate): Int {
+            var score = 0
+            if (c.hasSyncedLyrics) score += 400
+
+            val cTitle = normalizeForMatch(c.trackName)
+            val cArtist = normalizeForMatch(c.artistName)
+
+            if (normTitle.isNotEmpty() && cTitle.isNotEmpty()) {
+                score += when {
+                    cTitle == normTitle -> 320
+                    cTitle.contains(normTitle) || normTitle.contains(cTitle) -> 180
+                    else -> {
+                        val cTokens = cTitle.split(" ").filter { it.length > 1 }.toSet()
+                        val overlap = titleTokens.intersect(cTokens).size
+                        (overlap * 45).coerceAtMost(140)
+                    }
+                }
+            }
+
+            if (normArtist.isNotEmpty() && cArtist.isNotEmpty()) {
+                score += when {
+                    cArtist == normArtist -> 280
+                    cArtist.contains(normArtist) || normArtist.contains(cArtist) -> 160
+                    else -> {
+                        val cTokens = cArtist.split(" ").filter { it.length > 1 }.toSet()
+                        val overlap = artistTokens.intersect(cTokens).size
+                        (overlap * 50).coerceAtMost(120)
+                    }
+                }
+            }
+
+            if (c.durationSec > 0 && targetDurationSec > 10) {
+                val diff = abs(c.durationSec - targetDurationSec)
+                score += (140 - diff * 4).coerceAtLeast(-60)
+            }
+
+            val noiseWords = listOf("karaoke", "instrumental", "nightcore", "sped up", "slowed")
+            if (noiseWords.any { w -> cTitle.contains(w) && !normTitle.contains(w) }) {
+                score -= 180
+            }
+            return score
+        }
+
         return candidates.sortedWith(
-            compareByDescending<LyricsCandidate> { it.hasSyncedLyrics }
+            compareByDescending<LyricsCandidate> { scoreCandidate(it) }
+                .thenByDescending { it.hasSyncedLyrics }
                 .thenBy {
                     if (it.durationSec > 0 && targetDurationSec > 10) {
                         abs(it.durationSec - targetDurationSec)
@@ -315,6 +395,13 @@ class LyricsRepository(context: Context) {
                     }
                 }
         )
+    }
+
+    private fun normalizeForMatch(text: String): String {
+        return text.lowercase()
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
     }
 
     private fun buildResultFromCandidate(

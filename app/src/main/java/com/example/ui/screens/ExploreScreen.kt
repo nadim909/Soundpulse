@@ -89,6 +89,7 @@ fun ExploreScreen(
     onAddToPlaylistClick: (Track) -> Unit,
     onPlayNextClick: (Track) -> Unit = {},
     onAddToQueueClick: (Track) -> Unit = {},
+    onDeleteTrackClick: (Track) -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -566,6 +567,7 @@ fun ExploreScreen(
                         onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                         onPlayNextClick = { onPlayNextClick(track) },
                         onAddToQueueClick = { onAddToQueueClick(track) },
+                        onDeleteClick = { onDeleteTrackClick(track) },
                         modifier = Modifier.animateItem()
                     )
                 }

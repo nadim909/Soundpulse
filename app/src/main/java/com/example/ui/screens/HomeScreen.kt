@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -32,7 +33,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,12 +45,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -59,7 +57,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
@@ -69,7 +66,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -78,7 +74,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,14 +86,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.remote.OnlineMusicRepository
 import com.example.media.AudioOutputState
 import com.example.media.PlaybackUiState
 import com.example.model.AppReleaseInfo
@@ -107,7 +100,6 @@ import com.example.model.LrcParser
 import com.example.model.LyricsUiState
 import com.example.model.Track
 import com.example.ui.components.BluetoothBatteryBadge
-import com.example.ui.components.LiveWaveformStrip
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRow
 import com.example.ui.theme.LocalAppStrings
@@ -131,7 +123,6 @@ fun HomeScreen(
     onDownloadUpdate: (AppReleaseInfo) -> Unit,
     onGoogleSignInClick: () -> Unit = {},
     onYouTubeSignInClick: () -> Unit = {},
-    onPlayYouTubeLink: (String) -> Unit = {},
     onToggleOfflineMode: (Boolean) -> Unit,
     onOpenAudioOutput: () -> Unit,
     onOpenEqualizer: () -> Unit,
@@ -145,13 +136,11 @@ fun HomeScreen(
     onToggleLike: (Track) -> Unit,
     onAddToPlaylistClick: (Track) -> Unit,
     onPlayNextClick: (Track) -> Unit = {},
-    onAddToQueueClick: (Track) -> Unit = {}
+    onAddToQueueClick: (Track) -> Unit = {},
+    onDeleteTrackClick: (Track) -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
-    val clipboardManager = LocalClipboardManager.current
     val displayTracks = allTracks
-    var showYouTubeLinkDialog by remember { mutableStateOf(false) }
-    var linkDraft by rememberSaveable { mutableStateOf("") }
 
     val glowEnabled = LocalPlayerGlowEnabled.current
     val (glowStart, glowEnd) = LocalPulseGlowColors.current
@@ -500,107 +489,6 @@ fun HomeScreen(
             }
         }
 
-        // Sleek YouTube Link Quick-Play Bar
-        item {
-            val linkInteraction = remember { MutableInteractionSource() }
-            val isLinkPressed by linkInteraction.collectIsPressedAsState()
-            val linkScale by animateFloatAsState(
-                targetValue = if (isLinkPressed) 0.97f else 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                ),
-                label = "ytLinkScale"
-            )
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .graphicsLayer {
-                        scaleX = linkScale
-                        scaleY = linkScale
-                    }
-                    .border(
-                        width = 1.dp,
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f),
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                            )
-                        ),
-                        shape = RoundedCornerShape(16.dp)
-                    )
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(
-                        interactionSource = linkInteraction,
-                        indication = LocalIndication.current,
-                        onClick = {
-                            val clip = clipboardManager.getText()?.text.orEmpty().trim()
-                            if (OnlineMusicRepository.extractYouTubeVideoId(clip) != null) {
-                                linkDraft = clip
-                            }
-                            showYouTubeLinkDialog = true
-                        }
-                    )
-                    .testTag("home_youtube_link_button")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Link,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Play YouTube Link",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "Paste a YouTube or YT Music URL to stream",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = "Paste",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.secondary,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-        }
-
         // Studio Quick Control Strip (Equalizer · Bluetooth Battery · Phone Library)
         item {
             val activeDev = audioOutputState.activeDevice
@@ -814,67 +702,13 @@ fun HomeScreen(
                     onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                     onPlayNextClick = { onPlayNextClick(track) },
                     onAddToQueueClick = { onAddToQueueClick(track) },
+                    onDeleteClick = { onDeleteTrackClick(track) },
                     modifier = Modifier
                         .padding(horizontal = 16.dp)
                         .animateItem()
                 )
             }
         }
-    }
-
-    if (showYouTubeLinkDialog) {
-        AlertDialog(
-            onDismissRequest = { showYouTubeLinkDialog = false },
-            title = { Text("Play YouTube Link") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Paste any youtube.com, youtu.be, music.youtube.com, or Shorts link to stream it inside SoundPulse.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = linkDraft,
-                        onValueChange = { linkDraft = it },
-                        placeholder = { Text("https://youtu.be/... or youtube.com/watch?v=...") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        onClick = {
-                            val clip = clipboardManager.getText()?.text.orEmpty().trim()
-                            if (clip.isNotBlank()) linkDraft = clip
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Paste from Clipboard")
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showYouTubeLinkDialog = false
-                        onPlayYouTubeLink(linkDraft)
-                    },
-                    enabled = OnlineMusicRepository.extractYouTubeVideoId(linkDraft) != null,
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Play Now")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showYouTubeLinkDialog = false },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Cancel")
-                }
-            }
-        )
     }
 }
 
@@ -984,20 +818,20 @@ private fun NowPlayingHeroCard(
                         BluetoothBatteryBadge(batteryPercent = audioOutputState.activeBluetoothBatteryPercent)
                     }
                 }
-                LiveWaveformStrip(
-                    isPlaying = playbackState.playing,
-                    barCount = 12,
-                    isYouTubeStream = track.isYouTubeStream,
-                    equalizerState = playbackState.equalizerState,
-                    bpm = track.bpm,
-                    positionMs = playbackState.positionMs,
-                    modifier = Modifier
-                        .width(68.dp)
-                        .height(16.dp)
-                )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+
+            val miniOrbitTransition = rememberInfiniteTransition(label = "heroArtOrbit")
+            val miniOrbitAngle by miniOrbitTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 5600, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "heroOrbitDeg"
+            )
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AnimatedContent(
@@ -1010,13 +844,52 @@ private fun NowPlayingHeroCard(
                     label = "heroTrackSlide"
                 ) { current ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TrackArtwork(
-                            track = current,
-                            contentDescription = current.title,
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(64.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                        )
+                                .size(70.dp)
+                                .drawBehind {
+                                    if (heroGlowFactor > 0.01f) {
+                                        val rad = Math.toRadians(miniOrbitAngle.toDouble())
+                                        val orbitR = size.minDimension * 0.14f
+                                        val ox = (kotlin.math.cos(rad) * orbitR).toFloat()
+                                        val oy = (kotlin.math.sin(rad) * orbitR).toFloat()
+                                        val alphaScale = heroGlowFactor * (if (playbackState.playing) 0.55f else 0.25f)
+                                        drawCircle(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(
+                                                    glowStart.copy(alpha = alphaScale),
+                                                    Color.Transparent
+                                                ),
+                                                center = Offset(size.width * 0.5f + ox, size.height * 0.5f + oy),
+                                                radius = size.minDimension * 0.54f
+                                            ),
+                                            center = Offset(size.width * 0.5f + ox, size.height * 0.5f + oy),
+                                            radius = size.minDimension * 0.54f
+                                        )
+                                        drawCircle(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(
+                                                    glowEnd.copy(alpha = alphaScale * 0.85f),
+                                                    Color.Transparent
+                                                ),
+                                                center = Offset(size.width * 0.5f - ox, size.height * 0.5f - oy),
+                                                radius = size.minDimension * 0.50f
+                                            ),
+                                            center = Offset(size.width * 0.5f - ox, size.height * 0.5f - oy),
+                                            radius = size.minDimension * 0.50f
+                                        )
+                                    }
+                                }
+                        ) {
+                            TrackArtwork(
+                                track = current,
+                                contentDescription = current.title,
+                                modifier = Modifier
+                                    .size(62.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                            )
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

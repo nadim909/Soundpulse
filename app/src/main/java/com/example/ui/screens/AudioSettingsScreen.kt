@@ -141,6 +141,7 @@ fun AudioSettingsScreen(
     equalizerState: EqualizerState,
     offlineTracks: List<OfflineTrackEntity>,
     scannedTrackCount: Int,
+    hiddenTrackCount: Int = 0,
     hasAudioPermission: Boolean,
     isScanningDevice: Boolean,
     darkThemeEnabled: Boolean,
@@ -186,7 +187,8 @@ fun AudioSettingsScreen(
     onCrossfadeSelected: (Int) -> Unit = {},
     onLanguageSelected: (AppLanguage) -> Unit = {},
     onPinWidgetClick: () -> Unit = {},
-    onClearDownloads: () -> Unit
+    onClearDownloads: () -> Unit,
+    onRestoreHiddenTracks: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
 
@@ -417,9 +419,11 @@ fun AudioSettingsScreen(
                                     hasAudioPermission = hasAudioPermission,
                                     isScanningDevice = isScanningDevice,
                                     offlineTracks = offlineTracks,
+                                    hiddenTrackCount = hiddenTrackCount,
                                     onScanPhoneMusic = onScanPhoneMusic,
                                     onImportLocalAudioClick = onImportLocalAudioClick,
-                                    onClearDownloads = onClearDownloads
+                                    onClearDownloads = onClearDownloads,
+                                    onRestoreHiddenTracks = onRestoreHiddenTracks
                                 )
                             }
                             SettingsTopic.HEADSET_BLUETOOTH -> {

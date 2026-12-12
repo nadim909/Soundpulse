@@ -18,6 +18,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -128,6 +129,7 @@ import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.AudioOutputSheet
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.CreatorProofSheet
+import com.example.ui.components.DeleteTrackDialog
 import com.example.ui.components.FullPlayerSheet
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.QueueManagerSheet
@@ -287,6 +289,8 @@ private fun SoundPulseApp(
     val likedTracksState by viewModel.likedTracksState.collectAsStateWithLifecycle()
     val historyState by viewModel.historyState.collectAsStateWithLifecycle()
     val allTracks by viewModel.allPlayableTracks.collectAsStateWithLifecycle()
+    val hiddenTrackIds by viewModel.hiddenTrackIds.collectAsStateWithLifecycle()
+    val pendingPhoneDelete by viewModel.pendingPhoneDeleteConsent.collectAsStateWithLifecycle()
     val onlineSearchResults by viewModel.onlineSearchResults.collectAsStateWithLifecycle()
     val trendingOnlineTracks by viewModel.trendingOnlineTracks.collectAsStateWithLifecycle()
     val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
@@ -545,6 +549,25 @@ private fun SoundPulseApp(
     var showCreatorProofSheet by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var trackForPlaylistSheet by remember { mutableStateOf<Track?>(null) }
+    var trackPendingDeleteConfirm by remember { mutableStateOf<Track?>(null) }
+    var activePhoneDeleteTrack by remember { mutableStateOf<Track?>(null) }
+
+    val phoneDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val track = activePhoneDeleteTrack
+        activePhoneDeleteTrack = null
+        if (track != null) {
+            viewModel.onPhoneDeleteConsentResult(track, result.resultCode == Activity.RESULT_OK)
+        }
+    }
+
+    LaunchedEffect(pendingPhoneDelete) {
+        val pending = pendingPhoneDelete ?: return@LaunchedEffect
+        activePhoneDeleteTrack = pending.first
+        viewModel.consumePendingPhoneDeleteConsent()
+        phoneDeleteLauncher.launch(IntentSenderRequest.Builder(pending.second).build())
+    }
 
     BackHandler(
         enabled = showFullPlayer || showAudioOutputSheet || showEqualizerSheet || showThemeStudioSheet ||
@@ -865,7 +888,6 @@ private fun SoundPulseApp(
                                     onDownloadUpdate = handleDownloadUpdate,
                                     onGoogleSignInClick = onConnectOwnerGoogleClick,
                                     onYouTubeSignInClick = { showYouTubeSignInDialog = true },
-                                    onPlayYouTubeLink = viewModel::playYouTubeLink,
                                     onToggleOfflineMode = viewModel::setOfflineOnlyMode,
                                     onOpenAudioOutput = {
                                         viewModel.refreshAudioDevices()
@@ -888,7 +910,8 @@ private fun SoundPulseApp(
                                     onToggleLike = viewModel::toggleLike,
                                     onAddToPlaylistClick = { trackForPlaylistSheet = it },
                                     onPlayNextClick = viewModel::playNext,
-                                    onAddToQueueClick = viewModel::addToQueue
+                                    onAddToQueueClick = viewModel::addToQueue,
+                                    onDeleteTrackClick = { trackPendingDeleteConfirm = it }
                                 )
                             }
                             composable(AppTab.EXPLORE.route) {
@@ -901,6 +924,7 @@ private fun SoundPulseApp(
                                     onAddToPlaylistClick = { trackForPlaylistSheet = it },
                                     onPlayNextClick = viewModel::playNext,
                                     onAddToQueueClick = viewModel::addToQueue,
+                                    onDeleteTrackClick = { trackPendingDeleteConfirm = it },
                                     onOpenSettings = openSettings
                                 )
                             }
@@ -942,6 +966,7 @@ private fun SoundPulseApp(
                                     onPlayTrack = viewModel::playTrack,
                                     onToggleLike = viewModel::toggleLike,
                                     onAddToPlaylistClick = { trackForPlaylistSheet = it },
+                                    onDeleteTrackClick = { trackPendingDeleteConfirm = it },
                                     onOpenSettings = openSettings
                                 )
                             }
@@ -952,6 +977,7 @@ private fun SoundPulseApp(
                                     equalizerState = playbackState.equalizerState,
                                     offlineTracks = offlineTracks,
                                     scannedTrackCount = allTracks.size,
+                                    hiddenTrackCount = hiddenTrackIds.size,
                                     hasAudioPermission = hasAudioPermission,
                                     isScanningDevice = isScanningDevice,
                                     darkThemeEnabled = darkTheme,
@@ -1008,7 +1034,8 @@ private fun SoundPulseApp(
                                     onCrossfadeSelected = viewModel::setCrossfadeSec,
                                     onLanguageSelected = viewModel::setAppLanguage,
                                     onPinWidgetClick = pinWidgetToHome,
-                                    onClearDownloads = viewModel::clearImportedAudio
+                                    onClearDownloads = viewModel::clearImportedAudio,
+                                    onRestoreHiddenTracks = viewModel::restoreHiddenSongs
                                 )
                             }
                         }
@@ -1098,7 +1125,9 @@ private fun SoundPulseApp(
                     onSelectLyricsCandidate = viewModel::selectLyricsCandidate,
                     onAdjustLyricsOffset = viewModel::adjustLyricsOffset,
                     onResetLyricsOffset = viewModel::resetLyricsOffset,
-                    onRetryAutoIdentify = { activeTrack?.let(viewModel::loadLyricsForTrack) }
+                    onRetryAutoIdentify = {
+                        activeTrack?.let { viewModel.loadLyricsForTrack(it, forceRefresh = true) }
+                    }
                 )
             }
         }
@@ -1255,6 +1284,22 @@ private fun SoundPulseApp(
                     showYouTubeSignInDialog = false
                     youTubePlayerHolder.refreshYouTubeAuthStatus()
                 }
+            )
+        }
+
+        val deleteTarget = trackPendingDeleteConfirm
+        if (deleteTarget != null) {
+            DeleteTrackDialog(
+                track = deleteTarget,
+                onDeleteFromApp = {
+                    viewModel.deleteTrackFromApp(deleteTarget)
+                    trackPendingDeleteConfirm = null
+                },
+                onDeleteFromPhone = {
+                    viewModel.deleteTrackFromPhoneStorage(deleteTarget)
+                    trackPendingDeleteConfirm = null
+                },
+                onDismiss = { trackPendingDeleteConfirm = null }
             )
         }
     }
