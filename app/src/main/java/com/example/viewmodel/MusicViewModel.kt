@@ -29,7 +29,6 @@ import com.example.model.AppInstallRecord
 import com.example.model.AppLanguage
 import com.example.model.AppMetricsSummary
 import com.example.model.AppReleaseInfo
-import com.example.model.DownloadQuality
 import com.example.model.EqualizerPreset
 import com.example.model.EqualizerState
 import com.example.model.LikedTrack
@@ -43,6 +42,8 @@ import com.example.model.SyncedPlaylist
 import com.example.model.Track
 import com.example.model.UserProfile
 import com.example.ui.theme.AppThemeStyle
+import com.example.ui.theme.ArtworkPaletteExtractor
+import com.example.ui.theme.DynamicArtworkColors
 import com.example.widget.SoundPulseWidgetProvider
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -135,7 +136,6 @@ class MusicViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), playbackController.uiState.value)
 
     val audioOutputState: StateFlow<AudioOutputState> = audioOutputManager.outputState
-    val downloadProgress: StateFlow<Map<String, Float>> = downloadManager.downloadProgress
 
     val appMetrics: StateFlow<AppMetricsSummary> = telemetryRepo.observeGlobalMetrics()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppMetricsSummary())
@@ -185,6 +185,12 @@ class MusicViewModel(
 
     val appThemeStyle: StateFlow<AppThemeStyle> = prefsDataStore.appThemeStyle
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppThemeStyle.CRIMSON_PULSE)
+
+    val playerGlowEnabled: StateFlow<Boolean> = prefsDataStore.playerGlowEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
+
+    private val _dynamicArtworkColors = MutableStateFlow<DynamicArtworkColors?>(null)
+    val dynamicArtworkColors: StateFlow<DynamicArtworkColors?> = _dynamicArtworkColors.asStateFlow()
 
     val backgroundPlayEnabled: StateFlow<Boolean> = prefsDataStore.backgroundPlayEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
@@ -406,6 +412,25 @@ class MusicViewModel(
                     }
                 }
             }
+        }
+
+        // Automatically extract dominant song-cover theme colors whenever active track changes
+        viewModelScope.launch {
+            playbackState
+                .map { it.currentTrack }
+                .distinctUntilChanged { a, b ->
+                    a?.id == b?.id &&
+                        a?.albumArtUri == b?.albumArtUri &&
+                        a?.localImportedUri == b?.localImportedUri &&
+                        a?.coverKey == b?.coverKey
+                }
+                .collect { track ->
+                    if (track == null) {
+                        _dynamicArtworkColors.value = null
+                    } else {
+                        _dynamicArtworkColors.value = ArtworkPaletteExtractor.extractFromTrack(appContext, track)
+                    }
+                }
         }
 
         // Automatically identify song & fetch synced LRC lyrics when track changes
@@ -1235,9 +1260,6 @@ class MusicViewModel(
             result
                 .onSuccess {
                     _snackbarMessage.value = "Added \"${track.title}\" to ${playlist.name}"
-                    if (playlist.offlineSaved) {
-                        downloadTrack(track)
-                    }
                 }
                 .onFailure { err ->
                     _snackbarMessage.value = err.localizedMessage ?: "Failed to update playlist"
@@ -1272,57 +1294,10 @@ class MusicViewModel(
         }
     }
 
-    fun togglePlaylistOffline(playlist: SyncedPlaylist) {
-        viewModelScope.launch {
-            val targetEnabled = !playlist.offlineSaved
-            if (uid != null) {
-                syncedRepo.togglePlaylistOfflineSaved(uid, playlist.id, targetEnabled)
-            } else {
-                localGuestRepo.togglePlaylistOfflineSaved(playlist.id, targetEnabled)
-            }
-            downloadManager.setPlaylistOfflineState(playlist.id, targetEnabled)
-            if (targetEnabled) {
-                val tracks = playlist.trackIds.mapNotNull { id ->
-                    allPlayableTracks.value.firstOrNull { it.id == id }
-                }
-                val quality = currentDownloadQuality()
-                var count = 0
-                tracks.forEach { track ->
-                    if (track.streamUrl.isNotBlank() && offlineTracks.value.none { it.trackId == track.id }) {
-                        downloadManager.downloadTrack(track, quality)
-                    }
-                    count++
-                }
-                _snackbarMessage.value = "Saved $count tracks in \"${playlist.name}\" for offline playback"
-            } else {
-                _snackbarMessage.value = "Offline sync disabled for \"${playlist.name}\""
-            }
-        }
-    }
-
-    fun downloadTrack(track: Track) {
-        viewModelScope.launch {
-            if (track.isYouTubeStream) {
-                _snackbarMessage.value = "YouTube tracks stream via the official embedded player."
-                return@launch
-            }
-            if (track.streamUrl.isBlank()) {
-                _snackbarMessage.value = "This song is already stored on your device"
-                return@launch
-            }
-            val quality = currentDownloadQuality()
-            downloadManager.downloadTrack(track, quality)
-                .onSuccess { _snackbarMessage.value = "Downloaded \"${track.title}\" for offline playback" }
-                .onFailure { err ->
-                    _snackbarMessage.value = "Download failed: ${err.localizedMessage ?: "Network error"}"
-                }
-        }
-    }
-
     fun removeOfflineTrack(trackId: String) {
         viewModelScope.launch {
             downloadManager.removeOfflineTrack(trackId)
-            _snackbarMessage.value = "Removed offline audio from SoundPulse"
+            _snackbarMessage.value = "Removed imported audio from SoundPulse"
         }
     }
 
@@ -1330,7 +1305,7 @@ class MusicViewModel(
         viewModelScope.launch {
             downloadManager.importLocalAudio(uri)
                 .onSuccess { entity ->
-                    _snackbarMessage.value = "Imported \"${entity.title}\" for offline playback"
+                    _snackbarMessage.value = "Imported \"${entity.title}\" to your library"
                 }
                 .onFailure { err ->
                     _snackbarMessage.value = err.localizedMessage ?: "Failed to import audio file"
@@ -1338,10 +1313,10 @@ class MusicViewModel(
         }
     }
 
-    fun clearAllDownloads() {
+    fun clearImportedAudio() {
         viewModelScope.launch {
             downloadManager.clearAllDownloads()
-            _snackbarMessage.value = "Cleared offline audio cache"
+            _snackbarMessage.value = "Cleared imported audio cache"
         }
     }
 
@@ -1349,7 +1324,7 @@ class MusicViewModel(
         viewModelScope.launch {
             prefsDataStore.setOfflineOnlyMode(enabled)
             _snackbarMessage.value = if (enabled) {
-                "Offline Mode enabled — playing device & cached tracks only"
+                "Offline Mode enabled — playing device & imported tracks only"
             } else {
                 "All audio sources enabled"
             }
@@ -1371,24 +1346,6 @@ class MusicViewModel(
             prefsDataStore.updateGuestAudioSettings(cellularQuality = quality)
             if (uid != null) {
                 syncedRepo.updateAudioSettings(uid, cellularQuality = quality)
-            }
-        }
-    }
-
-    fun setDownloadQuality(quality: DownloadQuality) {
-        viewModelScope.launch {
-            prefsDataStore.updateGuestAudioSettings(downloadQuality = quality)
-            if (uid != null) {
-                syncedRepo.updateAudioSettings(uid, downloadQuality = quality)
-            }
-        }
-    }
-
-    fun setDownloadWifiOnly(wifiOnly: Boolean) {
-        viewModelScope.launch {
-            prefsDataStore.updateGuestAudioSettings(downloadOverWifiOnly = wifiOnly)
-            if (uid != null) {
-                syncedRepo.updateAudioSettings(uid, downloadOverWifiOnly = wifiOnly)
             }
         }
     }
@@ -1488,10 +1445,27 @@ class MusicViewModel(
     fun setAppThemeStyle(style: AppThemeStyle) {
         viewModelScope.launch {
             prefsDataStore.setAppThemeStyle(style)
-            if (uid != null) {
+            if (uid != null && style != AppThemeStyle.AUTO_ARTWORK) {
                 syncedRepo.updateAudioSettings(uid, darkThemeEnabled = style.isDark)
             }
             _snackbarMessage.value = "Theme: ${style.displayName}"
+        }
+    }
+
+    fun setAutoArtworkThemeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsDataStore.setAutoArtworkThemeEnabled(enabled)
+            _snackbarMessage.value = if (enabled) {
+                "Auto Song-Art Theme enabled"
+            } else {
+                "Manual theme restored"
+            }
+        }
+    }
+
+    fun setPlayerGlowEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsDataStore.setPlayerGlowEnabled(enabled)
         }
     }
 
@@ -1608,11 +1582,6 @@ class MusicViewModel(
 
     fun clearSnackbar() {
         _snackbarMessage.value = null
-    }
-
-    private fun currentDownloadQuality(): DownloadQuality {
-        val raw = (userProfileState.value as? UiState.Success)?.data?.downloadQuality
-        return DownloadQuality.fromRaw(raw)
     }
 
     private fun unwrapFirestoreError(error: Throwable): FirebaseFirestoreException? =

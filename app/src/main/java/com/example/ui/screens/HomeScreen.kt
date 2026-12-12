@@ -83,6 +83,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -108,6 +111,8 @@ import com.example.ui.components.LiveWaveformStrip
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRow
 import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalPlayerGlowEnabled
+import com.example.ui.theme.LocalPulseGlowColors
 import com.example.viewmodel.UiState
 
 @Composable
@@ -121,8 +126,6 @@ fun HomeScreen(
     lyricsState: LyricsUiState,
     historyState: UiState<List<ListeningHistoryEntry>>,
     likedTrackIds: Set<String>,
-    offlineTrackIds: Set<String>,
-    downloadProgress: Map<String, Float>,
     allTracks: List<Track>,
     availableUpdate: AppReleaseInfo?,
     onDownloadUpdate: (AppReleaseInfo) -> Unit,
@@ -140,7 +143,6 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
-    onDownloadClick: (Track) -> Unit,
     onAddToPlaylistClick: (Track) -> Unit,
     onPlayNextClick: (Track) -> Unit = {},
     onAddToQueueClick: (Track) -> Unit = {}
@@ -151,6 +153,13 @@ fun HomeScreen(
     var showYouTubeLinkDialog by remember { mutableStateOf(false) }
     var linkDraft by rememberSaveable { mutableStateOf("") }
 
+    val glowEnabled = LocalPlayerGlowEnabled.current
+    val (glowStart, glowEnd) = LocalPulseGlowColors.current
+    val logoGlowFactor by animateFloatAsState(
+        targetValue = if (glowEnabled) 1f else 0f,
+        animationSpec = tween(400),
+        label = "homeGlowFactor"
+    )
     val homeTransition = rememberInfiniteTransition(label = "homePulse")
     val logoPulseScale by homeTransition.animateFloat(
         initialValue = 1f,
@@ -159,9 +168,9 @@ fun HomeScreen(
         label = "logoScale"
     )
     val heroGlowAlpha by homeTransition.animateFloat(
-        initialValue = 0.22f,
-        targetValue = if (playbackState.playing) 0.58f else 0.28f,
-        animationSpec = infiniteRepeatable(tween(1300), RepeatMode.Reverse),
+        initialValue = 0.24f,
+        targetValue = if (playbackState.playing) 0.56f else 0.28f,
+        animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Reverse),
         label = "heroGlow"
     )
 
@@ -193,17 +202,13 @@ fun HomeScreen(
                                     scaleX = logoPulseScale
                                     scaleY = logoPulseScale
                                 }
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(
-                                    width = 1.4.dp,
-                                    brush = Brush.linearGradient(
-                                        listOf(
-                                            MaterialTheme.colorScheme.primary.copy(alpha = heroGlowAlpha),
-                                            MaterialTheme.colorScheme.secondary.copy(alpha = heroGlowAlpha)
-                                        )
-                                    ),
-                                    shape = RoundedCornerShape(14.dp)
-                                ),
+                                .shadow(
+                                    elevation = (10.dp * logoGlowFactor),
+                                    shape = RoundedCornerShape(14.dp),
+                                    ambientColor = glowStart,
+                                    spotColor = glowEnd
+                                )
+                                .clip(RoundedCornerShape(14.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
@@ -804,11 +809,8 @@ fun HomeScreen(
                     track = track,
                     isPlayingNow = playbackState.currentTrack?.id == track.id,
                     isLiked = likedTrackIds.contains(track.id),
-                    isOfflineDownloaded = offlineTrackIds.contains(track.id),
-                    downloadProgress = downloadProgress[track.id],
                     onPlayClick = { onPlayTrack(track, displayTracks) },
                     onLikeClick = { onToggleLike(track) },
-                    onDownloadClick = { onDownloadClick(track) },
                     onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                     onPlayNextClick = { onPlayNextClick(track) },
                     onAddToQueueClick = { onAddToQueueClick(track) },
@@ -890,6 +892,13 @@ private fun NowPlayingHeroCard(
     onOpenEqualizer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val glowEnabled = LocalPlayerGlowEnabled.current
+    val (glowStart, glowEnd) = LocalPulseGlowColors.current
+    val heroGlowFactor by animateFloatAsState(
+        targetValue = if (glowEnabled) 1f else 0f,
+        animationSpec = tween(420),
+        label = "heroGlowFactor"
+    )
     val heroInteraction = remember { MutableInteractionSource() }
     val isHeroPressed by heroInteraction.collectIsPressedAsState()
     val heroScale by animateFloatAsState(
@@ -907,26 +916,39 @@ private fun NowPlayingHeroCard(
                 scaleX = heroScale
                 scaleY = heroScale
             }
+            .shadow(
+                elevation = (16.dp * heroGlowFactor + 4.dp),
+                shape = RoundedCornerShape(24.dp),
+                ambientColor = glowStart,
+                spotColor = glowEnd
+            )
             .clip(RoundedCornerShape(24.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .drawBehind {
+                if (heroGlowFactor > 0.01f) {
+                    val strength = glowAlpha * heroGlowFactor
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                glowStart.copy(alpha = strength * 0.62f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.16f, size.height * 0.25f),
+                            radius = size.width * 0.85f
+                        )
                     )
-                )
-            )
-            .border(
-                width = 1.2.dp,
-                brush = Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = glowAlpha),
-                        MaterialTheme.colorScheme.secondary.copy(alpha = glowAlpha * 0.85f)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                glowEnd.copy(alpha = strength * 0.48f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.88f, size.height * 0.82f),
+                            radius = size.width * 0.78f
+                        )
                     )
-                ),
-                shape = RoundedCornerShape(24.dp)
-            )
+                }
+            }
             .clickable(
                 interactionSource = heroInteraction,
                 indication = LocalIndication.current,
@@ -965,6 +987,10 @@ private fun NowPlayingHeroCard(
                 LiveWaveformStrip(
                     isPlaying = playbackState.playing,
                     barCount = 12,
+                    isYouTubeStream = track.isYouTubeStream,
+                    equalizerState = playbackState.equalizerState,
+                    bpm = track.bpm,
+                    positionMs = playbackState.positionMs,
                     modifier = Modifier
                         .width(68.dp)
                         .height(16.dp)

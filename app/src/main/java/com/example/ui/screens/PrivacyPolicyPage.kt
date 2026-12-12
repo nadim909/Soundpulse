@@ -124,7 +124,7 @@ internal fun PrivacyPolicyTopicPage(
                 title = "1. Local Audio Files & Device Storage",
                 points = listOf(
                     "We request READ_MEDIA_AUDIO (or READ_EXTERNAL_STORAGE on Android 12 and below) and document picker access strictly to scan, organize, and play music files stored on your phone.",
-                    "Your personal audio files are never uploaded to external servers. Offline downloads and app preferences are stored locally on your device using Room and DataStore."
+                    "Your personal audio files are never uploaded to external servers. Imported audio and app preferences are stored locally on your device using Room and DataStore."
                 )
             ),
             PrivacySectionData(
@@ -157,7 +157,7 @@ internal fun PrivacyPolicyTopicPage(
                 points = listOf(
                     "An anonymous random install identifier (UUID) and basic app version checks are used in Firestore for reliability and in-app update notices.",
                     "SoundPulse does not sell, rent, or trade your personal information to third-party advertisers.",
-                    "You stay in full control: you can sign out, clear downloaded tracks/cache, or revoke permissions in Android Settings at any time."
+                    "You stay in full control: you can sign out, clear imported audio cache, or revoke permissions in Android Settings at any time."
                 )
             )
         )

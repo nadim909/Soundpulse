@@ -35,9 +35,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -84,11 +84,8 @@ fun ExploreScreen(
     allTracks: List<Track>,
     playbackState: PlaybackUiState,
     likedTrackIds: Set<String>,
-    offlineTrackIds: Set<String>,
-    downloadProgress: Map<String, Float>,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
-    onDownloadClick: (Track) -> Unit,
     onAddToPlaylistClick: (Track) -> Unit,
     onPlayNextClick: (Track) -> Unit = {},
     onAddToQueueClick: (Track) -> Unit = {},
@@ -116,7 +113,6 @@ fun ExploreScreen(
         searchQuery,
         selectedGenre,
         offlineFilterOnly,
-        offlineTrackIds,
         sortOption,
         folderViewMode,
         selectedFolderName
@@ -129,7 +125,7 @@ fun ExploreScreen(
                 track.genre.contains(searchQuery, ignoreCase = true) ||
                 track.folderPath.contains(searchQuery, ignoreCase = true)
             val matchesGenre = selectedGenre == "All" || track.genre.equals(selectedGenre, ignoreCase = true)
-            val matchesOffline = !offlineFilterOnly || offlineTrackIds.contains(track.id) || track.localImportedUri != null
+            val matchesOffline = !offlineFilterOnly || track.localImportedUri != null || track.streamUrl.isBlank()
             val matchesFolder = !folderViewMode || selectedFolderName == null ||
                 (track.folderPath.ifBlank { "Phone Music" } == selectedFolderName)
             matchesQuery && matchesGenre && matchesOffline && matchesFolder
@@ -315,7 +311,7 @@ fun ExploreScreen(
                     label = { Text(if (strings.isBangla) "ফোন মেমরি" else "On Device") },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.DownloadDone,
+                            imageVector = Icons.Rounded.PhoneAndroid,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -565,11 +561,8 @@ fun ExploreScreen(
                         track = track,
                         isPlayingNow = playbackState.currentTrack?.id == track.id,
                         isLiked = likedTrackIds.contains(track.id),
-                        isOfflineDownloaded = offlineTrackIds.contains(track.id),
-                        downloadProgress = downloadProgress[track.id],
                         onPlayClick = { onPlayTrack(track, filteredSortedTracks) },
                         onLikeClick = { onToggleLike(track) },
-                        onDownloadClick = { onDownloadClick(track) },
                         onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                         onPlayNextClick = { onPlayNextClick(track) },
                         onAddToQueueClick = { onAddToQueueClick(track) },

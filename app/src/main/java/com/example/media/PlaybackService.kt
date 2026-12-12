@@ -14,7 +14,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -79,7 +83,21 @@ class PlaybackService : MediaSessionService() {
             DefaultDataSource.Factory(this, httpDataSourceFactory)
         )
 
-        val exoPlayer = ExoPlayer.Builder(this)
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(TeeAudioProcessor(AudioVisualizerBus.bufferSink)))
+                    .build()
+            }
+        }
+
+        val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(selector)
             .setAudioAttributes(audioAttributes, true)
@@ -88,6 +106,12 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         exoPlayer.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) {
+                    AudioVisualizerBus.reset()
+                }
+            }
+
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 attachAudioEffects(audioSessionId)
                 applyCurrentAudioEffects()
@@ -307,6 +331,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         crossfadeJob?.cancel()
         serviceScope.cancel()
+        AudioVisualizerBus.reset()
         releaseAudioEffects()
         mediaSession?.run {
             player.release()

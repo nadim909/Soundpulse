@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -67,8 +68,6 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -113,19 +112,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -135,12 +143,16 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.media.AudioOutputState
 import com.example.media.AudioRouteDevice
+import com.example.media.AudioVisualizerBus
 import com.example.media.PlaybackUiState
 import com.example.media.YouTubeEmbeddedPlayerHolder
 import com.example.model.EqualizerPreset
+import com.example.model.EqualizerState
 import com.example.model.LyricsCandidate
 import com.example.model.LyricsUiState
 import com.example.model.RepeatModeOption
@@ -149,7 +161,12 @@ import com.example.model.SyncedPlaylist
 import com.example.model.Track
 import com.example.model.coverDrawableForKey
 import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalPlayerGlowEnabled
+import com.example.ui.theme.LocalPulseGlowColors
+import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 
 fun formatDuration(seconds: Int): String {
@@ -207,12 +224,76 @@ fun BluetoothBatteryBadge(
     }
 }
 
+enum class VisualizerDisplayStyle(val label: String) {
+    SPECTRUM("Spectrum"),
+    MIRROR("Mirror Wave"),
+    CREST("Harmonic Crest");
+
+    fun next(): VisualizerDisplayStyle = entries[(ordinal + 1) % entries.size]
+}
+
+private fun computeVisualizerLevels(
+    bandCount: Int,
+    isPlaying: Boolean,
+    isYouTubeStream: Boolean,
+    equalizerState: EqualizerState,
+    bpm: Int,
+    positionMs: Long,
+    phase: Float,
+    livePcmBands: FloatArray,
+    hasFreshPcm: Boolean
+): FloatArray {
+    val result = FloatArray(bandCount)
+    val eqBands = equalizerState.bandLevelsMb
+    for (i in 0 until bandCount) {
+        val ratio = i.toFloat() / (bandCount - 1).coerceAtLeast(1).toFloat()
+        val liveIdx = ((ratio * (livePcmBands.size - 1)).toInt()).coerceIn(0, livePcmBands.lastIndex)
+        val level = when {
+            !isPlaying -> 0.06f + 0.05f * ((sin(i * 0.7f) + 1f) * 0.5f)
+            hasFreshPcm && !isYouTubeStream -> {
+                (0.08f + livePcmBands[liveIdx] * 0.92f).coerceIn(0.08f, 1f)
+            }
+            else -> {
+                val eqIdx = (ratio * (eqBands.size - 1).coerceAtLeast(1)).toInt().coerceIn(0, eqBands.lastIndex)
+                val eqLift = if (equalizerState.enabled) {
+                    (eqBands.getOrElse(eqIdx) { 0 } / 1500f).coerceIn(-0.22f, 0.28f)
+                } else {
+                    0f
+                }
+                val bassMultiplier = if (i < bandCount / 4 && equalizerState.enabled) {
+                    1f + (equalizerState.bassBoostStrength / 1000f) * 0.35f
+                } else {
+                    1f
+                }
+                val beatRate = (bpm.coerceIn(72, 168) / 118f)
+                val t = (positionMs / 1000f) * beatRate + phase
+                val w1 = (sin(t * 2.1f + i * 0.42f) + 1f) * 0.5f
+                val w2 = (cos(t * 3.4f - i * 0.67f) + 1f) * 0.5f
+                val w3 = (sin(t * 5.2f + i * 1.15f) + 1f) * 0.5f
+                val kick = ((sin(t * 2.6f) + 1f) * 0.5f) * (1f - ratio * 0.55f)
+                ((0.14f + (w1 * 0.34f + w2 * 0.24f + w3 * 0.14f + kick * 0.22f) * bassMultiplier + eqLift)
+                    .coerceIn(0.10f, 1f))
+            }
+        }
+        result[i] = level
+    }
+    return result
+}
+
 @Composable
 fun LiveWaveformStrip(
     isPlaying: Boolean,
     barCount: Int = 24,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isYouTubeStream: Boolean = false,
+    equalizerState: EqualizerState = EqualizerState(),
+    bpm: Int = 118,
+    positionMs: Long = 0L
 ) {
+    val pcmFrame by AudioVisualizerBus.frames.collectAsStateWithLifecycle()
+    val hasFreshPcm = isPlaying && !isYouTubeStream &&
+        (SystemClock.elapsedRealtime() - pcmFrame.timestampMs) < 350L
+
     val transition = rememberInfiniteTransition(label = "waveform")
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -226,27 +307,309 @@ fun LiveWaveformStrip(
 
     val barPrimary = MaterialTheme.colorScheme.primary
     val barSecondary = MaterialTheme.colorScheme.secondary
+    val barTertiary = MaterialTheme.colorScheme.tertiary
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val slot = w / barCount
+        val levels = computeVisualizerLevels(
+            bandCount = barCount,
+            isPlaying = isPlaying,
+            isYouTubeStream = isYouTubeStream,
+            equalizerState = equalizerState,
+            bpm = bpm,
+            positionMs = positionMs,
+            phase = phase,
+            livePcmBands = pcmFrame.bands,
+            hasFreshPcm = hasFreshPcm
+        )
         for (i in 0 until barCount) {
-            val baseRatio = if (isPlaying) {
-                0.28f + 0.62f * ((sin(phase + i * 0.55f) + 1f) * 0.5f)
-            } else {
-                0.22f + 0.14f * ((sin(i * 0.8f) + 1f) * 0.5f)
-            }
-            val barH = h * baseRatio
+            val barH = (h * levels[i]).coerceAtLeast(3f)
             val x = slot * i + slot * 0.5f
-            val color = if (i % 3 == 0) barPrimary else barSecondary
+            val color = when {
+                i % 3 == 0 -> barPrimary
+                i % 3 == 1 -> barSecondary
+                else -> barTertiary
+            }
             drawLine(
-                color = color.copy(alpha = if (isPlaying) 0.9f else 0.4f),
+                color = color.copy(alpha = if (isPlaying) 0.92f else 0.38f),
                 start = Offset(x, h / 2f - barH / 2f),
                 end = Offset(x, h / 2f + barH / 2f),
-                strokeWidth = (slot * 0.45f).coerceIn(3f, 8f),
+                strokeWidth = (slot * 0.48f).coerceIn(2.5f, 7f),
                 cap = StrokeCap.Round
             )
+        }
+    }
+}
+
+@Composable
+fun AudioSpectrumVisualizer(
+    playbackState: PlaybackUiState,
+    track: Track,
+    modifier: Modifier = Modifier
+) {
+    val barCount = AudioVisualizerBus.BAND_COUNT
+    val pcmFrame by AudioVisualizerBus.frames.collectAsStateWithLifecycle()
+    val hasFreshPcm = playbackState.playing && !track.isYouTubeStream &&
+        (SystemClock.elapsedRealtime() - pcmFrame.timestampMs) < 350L
+
+    var style by rememberSaveable { mutableStateOf(VisualizerDisplayStyle.SPECTRUM) }
+    val glowEnabled = LocalPlayerGlowEnabled.current
+    val (glowStart, glowEnd) = LocalPulseGlowColors.current
+
+    val transition = rememberInfiniteTransition(label = "spectrumPhase")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "spectrumCycle"
+    )
+
+    val levels = computeVisualizerLevels(
+        bandCount = barCount,
+        isPlaying = playbackState.playing,
+        isYouTubeStream = track.isYouTubeStream,
+        equalizerState = playbackState.equalizerState,
+        bpm = track.bpm,
+        positionMs = playbackState.positionMs,
+        phase = phase,
+        livePcmBands = pcmFrame.bands,
+        hasFreshPcm = hasFreshPcm
+    )
+
+    val peakCaps = remember {
+        mutableStateListOf<Float>().apply {
+            repeat(barCount) { add(0.12f) }
+        }
+    }
+
+    LaunchedEffect(playbackState.playing, pcmFrame.timestampMs, phase) {
+        for (i in 0 until barCount) {
+            val current = levels[i]
+            val prevPeak = peakCaps[i]
+            peakCaps[i] = if (current >= prevPeak) {
+                current
+            } else {
+                (prevPeak - if (playbackState.playing) 0.022f else 0.035f).coerceAtLeast(current)
+            }
+        }
+    }
+
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f),
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable { style = style.next() }
+            .testTag("full_player_visualizer")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (playbackState.playing) primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            )
+                    )
+                    Text(
+                        text = if (hasFreshPcm) "LIVE PCM VISUALIZER" else "STUDIO VISUALIZER",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.sp,
+                            letterSpacing = 0.9.sp
+                        ),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = "${style.label} · Tap",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    fontWeight = FontWeight.Medium,
+                    color = secondary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+            ) {
+                val w = size.width
+                val h = size.height
+                val slot = w / barCount
+
+                when (style) {
+                    VisualizerDisplayStyle.SPECTRUM -> {
+                        val floorY = h * 0.80f
+                        val barWidth = (slot * 0.56f).coerceIn(3f, 11f)
+                        for (i in 0 until barCount) {
+                            val ratio = i.toFloat() / (barCount - 1).toFloat()
+                            val x = slot * i + (slot - barWidth) * 0.5f
+                            val barH = (floorY * levels[i]).coerceAtLeast(3f)
+                            val topY = floorY - barH
+                            val barBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    if (ratio < 0.5f) primary else tertiary,
+                                    secondary
+                                ),
+                                startY = topY,
+                                endY = floorY
+                            )
+
+                            if (glowEnabled && playbackState.playing) {
+                                drawRoundRect(
+                                    color = glowStart.copy(alpha = 0.16f * levels[i]),
+                                    topLeft = Offset(x - 1.5f, (topY - 2f).coerceAtLeast(0f)),
+                                    size = Size(barWidth + 3f, barH + 2f),
+                                    cornerRadius = CornerRadius(barWidth, barWidth)
+                                )
+                            }
+
+                            drawRoundRect(
+                                brush = barBrush,
+                                topLeft = Offset(x, topY),
+                                size = Size(barWidth, barH),
+                                cornerRadius = CornerRadius(barWidth * 0.5f, barWidth * 0.5f),
+                                alpha = if (playbackState.playing) 0.95f else 0.45f
+                            )
+
+                            // Subtle bottom reflection
+                            val reflectH = (barH * 0.24f).coerceAtMost(h - floorY - 1f)
+                            if (reflectH > 1f) {
+                                drawRoundRect(
+                                    color = secondary.copy(alpha = 0.20f),
+                                    topLeft = Offset(x, floorY + 2f),
+                                    size = Size(barWidth, reflectH),
+                                    cornerRadius = CornerRadius(barWidth * 0.4f, barWidth * 0.4f)
+                                )
+                            }
+
+                            // Floating peak-hold dot
+                            val peakY = (floorY - floorY * peakCaps[i] - 3f).coerceIn(1.5f, floorY - 2f)
+                            drawCircle(
+                                color = Color.White.copy(alpha = if (playbackState.playing) 0.88f else 0.32f),
+                                radius = (barWidth * 0.34f).coerceIn(1.5f, 3.2f),
+                                center = Offset(x + barWidth * 0.5f, peakY)
+                            )
+                        }
+                    }
+
+                    VisualizerDisplayStyle.MIRROR -> {
+                        val centerY = h * 0.5f
+                        val barWidth = (slot * 0.54f).coerceIn(3f, 10f)
+                        for (i in 0 until barCount) {
+                            val cx = slot * i + slot * 0.5f
+                            val halfH = (h * 0.46f * levels[i]).coerceAtLeast(2.5f)
+                            val col = when {
+                                i % 3 == 0 -> primary
+                                i % 3 == 1 -> secondary
+                                else -> tertiary
+                            }
+                            if (glowEnabled && playbackState.playing) {
+                                drawLine(
+                                    color = glowEnd.copy(alpha = 0.22f * levels[i]),
+                                    start = Offset(cx, centerY - halfH - 2f),
+                                    end = Offset(cx, centerY + halfH + 2f),
+                                    strokeWidth = barWidth + 4f,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            drawLine(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(primary, secondary, primary),
+                                    startY = centerY - halfH,
+                                    endY = centerY + halfH
+                                ),
+                                start = Offset(cx, centerY - halfH),
+                                end = Offset(cx, centerY + halfH),
+                                strokeWidth = barWidth,
+                                cap = StrokeCap.Round,
+                                alpha = if (playbackState.playing) 0.94f else 0.42f
+                            )
+                            val peakOffset = h * 0.46f * peakCaps[i]
+                            drawCircle(
+                                color = col.copy(alpha = if (playbackState.playing) 0.85f else 0.25f),
+                                radius = 2.2f,
+                                center = Offset(cx, (centerY - peakOffset - 2f).coerceAtLeast(2f))
+                            )
+                        }
+                    }
+
+                    VisualizerDisplayStyle.CREST -> {
+                        val basePath = Path()
+                        val strokePath = Path()
+                        val floorY = h * 0.94f
+                        val pts = List(barCount) { i ->
+                            val x = (i.toFloat() / (barCount - 1).toFloat()) * w
+                            val y = (floorY - (floorY * 0.86f * levels[i])).coerceAtLeast(3f)
+                            Offset(x, y)
+                        }
+                        basePath.moveTo(0f, floorY)
+                        basePath.lineTo(pts.first().x, pts.first().y)
+                        strokePath.moveTo(pts.first().x, pts.first().y)
+
+                        for (i in 0 until pts.lastIndex) {
+                            val p0 = pts[i]
+                            val p1 = pts[i + 1]
+                            val midX = (p0.x + p1.x) * 0.5f
+                            basePath.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                            strokePath.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                        }
+                        basePath.lineTo(w, floorY)
+                        basePath.close()
+
+                        drawPath(
+                            path = basePath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    primary.copy(alpha = if (playbackState.playing) 0.42f else 0.16f),
+                                    secondary.copy(alpha = 0.08f)
+                                ),
+                                startY = 0f,
+                                endY = floorY
+                            )
+                        )
+                        if (glowEnabled && playbackState.playing) {
+                            drawPath(
+                                path = strokePath,
+                                brush = Brush.horizontalGradient(listOf(primary, secondary, tertiary)),
+                                style = Stroke(width = 7f, cap = StrokeCap.Round),
+                                alpha = 0.22f
+                            )
+                        }
+                        drawPath(
+                            path = strokePath,
+                            brush = Brush.horizontalGradient(listOf(primary, secondary, tertiary)),
+                            style = Stroke(width = 3f, cap = StrokeCap.Round),
+                            alpha = if (playbackState.playing) 0.96f else 0.45f
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -298,11 +661,8 @@ fun TrackRow(
     track: Track,
     isPlayingNow: Boolean,
     isLiked: Boolean,
-    isOfflineDownloaded: Boolean,
-    downloadProgress: Float?,
     onPlayClick: () -> Unit,
     onLikeClick: () -> Unit,
-    onDownloadClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitleOverride: String? = null,
@@ -436,13 +796,13 @@ fun TrackRow(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
-                    } else if (isOfflineDownloaded || track.localImportedUri != null) {
+                    } else if (track.localImportedUri != null || track.streamUrl.isBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
-                                text = if (track.streamUrl.isBlank()) "ON DEVICE" else "OFFLINE",
+                                text = "ON DEVICE",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary,
                                 maxLines = 1,
@@ -471,35 +831,6 @@ fun TrackRow(
                     tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.scale(likeScale)
                 )
-            }
-
-            if (downloadProgress != null) {
-                Box(
-                    modifier = Modifier.size(48.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(
-                        progress = { downloadProgress },
-                        strokeWidth = 2.5.dp,
-                        color = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            } else if (track.streamUrl.isNotBlank()) {
-                IconButton(
-                    onClick = onDownloadClick,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = if (isOfflineDownloaded) {
-                            Icons.Rounded.DownloadDone
-                        } else {
-                            Icons.Rounded.DownloadForOffline
-                        },
-                        contentDescription = if (isOfflineDownloaded) "Downloaded offline" else "Download for offline",
-                        tint = if (isOfflineDownloaded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
 
             if (onPlayNextClick != null || onAddToQueueClick != null) {
@@ -810,7 +1141,6 @@ fun FullPlayerSheet(
     isVisible: Boolean = true,
     initialShowLyrics: Boolean = false,
     isLiked: Boolean,
-    isOfflineDownloaded: Boolean,
     isYouTubeSignedIn: Boolean = false,
     onYouTubeSignInClick: () -> Unit = {},
     onDismiss: () -> Unit,
@@ -821,7 +1151,6 @@ fun FullPlayerSheet(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleLike: () -> Unit,
-    onDownloadClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     onOpenAudioOutput: () -> Unit,
     onOpenEqualizer: () -> Unit,
@@ -838,6 +1167,35 @@ fun FullPlayerSheet(
     val context = LocalContext.current
     var showLyricsMode by remember(initialShowLyrics, track.id) { mutableStateOf(initialShowLyrics) }
 
+    val glowEnabled = LocalPlayerGlowEnabled.current
+    val (glowStart, glowEnd) = LocalPulseGlowColors.current
+    val pcmFrame by AudioVisualizerBus.frames.collectAsStateWithLifecycle()
+    val hasFreshPcm = playbackState.playing && !track.isYouTubeStream &&
+        (SystemClock.elapsedRealtime() - pcmFrame.timestampMs) < 350L
+
+    val glowTransition = rememberInfiniteTransition(label = "fullPlayerGlow")
+    val glowPulse by glowTransition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = if (playbackState.playing) 1.0f else 0.76f,
+        animationSpec = infiniteRepeatable(tween(1900), RepeatMode.Reverse),
+        label = "ambientPulse"
+    )
+    val glowFactor by animateFloatAsState(
+        targetValue = if (glowEnabled) 1f else 0f,
+        animationSpec = tween(450),
+        label = "playerGlowToggle"
+    )
+    val bassReactive by animateFloatAsState(
+        targetValue = when {
+            !glowEnabled -> 0f
+            hasFreshPcm -> pcmFrame.bassEnergy
+            playbackState.playing -> 0.42f * glowPulse
+            else -> 0.16f
+        },
+        animationSpec = tween(160),
+        label = "bassGlowReactive"
+    )
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxSize()
@@ -845,15 +1203,35 @@ fun FullPlayerSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f),
-                            Color.Transparent
+                .drawBehind {
+                    if (glowFactor > 0.01f) {
+                        val pulseBoost = (0.78f + bassReactive * 0.45f) * glowFactor * glowPulse
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    glowStart.copy(alpha = (0.34f * pulseBoost).coerceIn(0f, 0.48f)),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.34f, size.height * 0.28f),
+                                radius = size.width * 0.92f
+                            ),
+                            center = Offset(size.width * 0.34f, size.height * 0.28f),
+                            radius = size.width * 0.92f
                         )
-                    )
-                )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    glowEnd.copy(alpha = (0.28f * pulseBoost).coerceIn(0f, 0.42f)),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.72f, size.height * 0.38f),
+                                radius = size.width * 0.85f
+                            ),
+                            center = Offset(size.width * 0.72f, size.height * 0.38f),
+                            radius = size.width * 0.85f
+                        )
+                    }
+                }
                 .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
             Column(
@@ -915,7 +1293,7 @@ fun FullPlayerSheet(
                             val sourceTag = when {
                                 track.isYouTubeStream -> "YouTube"
                                 track.localImportedUri != null && track.streamUrl.isBlank() -> "ON DEVICE"
-                                playbackState.playingFromOfflineCache -> "OFFLINE"
+                                playbackState.playingFromOfflineCache -> "ON DEVICE"
                                 else -> "${playbackState.activeQuality.bitrateKbps} kbps"
                             }
                             Text(
@@ -1069,33 +1447,53 @@ fun FullPlayerSheet(
                     ) {
                         if (track.isYouTubeStream && youTubePlayerHolder != null) {
                             Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .border(
-                                        width = 1.dp,
-                                        brush = Brush.linearGradient(
-                                            listOf(
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                                    .drawBehind {
+                                        if (glowFactor > 0.01f) {
+                                            val strength = (0.42f + bassReactive * 0.35f) * glowFactor * glowPulse
+                                            drawCircle(
+                                                brush = Brush.radialGradient(
+                                                    colors = listOf(
+                                                        glowStart.copy(alpha = (strength * 0.65f).coerceIn(0f, 0.55f)),
+                                                        glowEnd.copy(alpha = (strength * 0.35f).coerceIn(0f, 0.35f)),
+                                                        Color.Transparent
+                                                    ),
+                                                    center = Offset(size.width * 0.5f, size.height * 0.5f),
+                                                    radius = size.width * 0.66f
+                                                ),
+                                                center = Offset(size.width * 0.5f, size.height * 0.5f),
+                                                radius = size.width * 0.66f
                                             )
-                                        ),
-                                        shape = RoundedCornerShape(20.dp)
-                                    )
-                                    .background(Color.Black)
-                            ) {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        FrameLayout(ctx).also {
-                                            if (isVisible) youTubePlayerHolder.attachTo(it)
                                         }
-                                    },
-                                    update = { container ->
-                                        if (isVisible) youTubePlayerHolder.attachTo(container)
-                                    },
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f)
+                                        .shadow(
+                                            elevation = (18.dp * glowFactor + 6.dp),
+                                            shape = RoundedCornerShape(20.dp),
+                                            ambientColor = glowStart,
+                                            spotColor = glowEnd
+                                        )
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color.Black)
+                                ) {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            FrameLayout(ctx).also {
+                                                if (isVisible) youTubePlayerHolder.attachTo(it)
+                                            }
+                                        },
+                                        update = { container ->
+                                            if (isVisible) youTubePlayerHolder.attachTo(container)
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                             if (!playbackState.errorMessage.isNullOrBlank()) {
@@ -1179,16 +1577,13 @@ fun FullPlayerSheet(
                                 }
                             }
                         } else {
-                            // Album Art with animated breathing halo & modern bezel
-                            val artTransition = rememberInfiniteTransition(label = "fullPlayerArt")
-                            val haloAlpha by artTransition.animateFloat(
-                                initialValue = 0.25f,
-                                targetValue = if (playbackState.playing) 0.72f else 0.30f,
-                                animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse),
-                                label = "haloAlpha"
-                            )
+                            // Album Art with soft multi-layer reactive ambient aura (no border light ring)
                             val artBreathScale by animateFloatAsState(
-                                targetValue = if (playbackState.playing) 1.0f else 0.94f,
+                                targetValue = if (playbackState.playing) {
+                                    1.0f + (bassReactive * 0.025f)
+                                } else {
+                                    0.94f
+                                },
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
                                     stiffness = Spring.StiffnessLow
@@ -1196,59 +1591,82 @@ fun FullPlayerSheet(
                                 label = "artBreath"
                             )
                             Box(
-                                modifier = Modifier
-                                    .size(236.dp)
-                                    .graphicsLayer {
-                                        scaleX = artBreathScale
-                                        scaleY = artBreathScale
-                                    }
-                                    .clip(RoundedCornerShape(28.dp))
-                                    .border(
-                                        width = 1.5.dp,
-                                        brush = Brush.linearGradient(
-                                            listOf(
-                                                MaterialTheme.colorScheme.primary.copy(alpha = haloAlpha),
-                                                MaterialTheme.colorScheme.secondary.copy(alpha = haloAlpha * 0.85f)
-                                            )
-                                        ),
-                                        shape = RoundedCornerShape(28.dp)
-                                    )
-                                    .background(
-                                        Brush.radialGradient(
-                                            colors = listOf(
-                                                MaterialTheme.colorScheme.primary.copy(alpha = haloAlpha * 0.4f),
-                                                MaterialTheme.colorScheme.surfaceContainer
-                                            )
-                                        )
-                                    )
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(264.dp)
                             ) {
-                                AnimatedContent(
-                                    targetState = track,
-                                    transitionSpec = {
-                                        (fadeIn(tween(260)) + scaleIn(initialScale = 0.92f, animationSpec = tween(260)))
-                                            .togetherWith(fadeOut(tween(180)) + scaleOut(targetScale = 0.92f, animationSpec = tween(180)))
-                                    },
-                                    modifier = Modifier.matchParentSize(),
-                                    label = "fullPlayerArtworkSwitch"
-                                ) { current ->
-                                    TrackArtwork(
-                                        track = current,
-                                        contentDescription = "${current.title} album art",
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                if (glowFactor > 0.01f) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        val auraIntensity = (0.48f + bassReactive * 0.42f) * glowFactor * glowPulse
+                                        drawCircle(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(
+                                                    glowStart.copy(alpha = (auraIntensity * 0.72f).coerceIn(0f, 0.70f)),
+                                                    glowStart.copy(alpha = (auraIntensity * 0.22f).coerceIn(0f, 0.28f)),
+                                                    Color.Transparent
+                                                ),
+                                                center = Offset(size.width * 0.44f, size.height * 0.46f),
+                                                radius = size.minDimension * 0.50f
+                                            ),
+                                            center = Offset(size.width * 0.44f, size.height * 0.46f),
+                                            radius = size.minDimension * 0.50f
+                                        )
+                                        drawCircle(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(
+                                                    glowEnd.copy(alpha = (auraIntensity * 0.62f).coerceIn(0f, 0.60f)),
+                                                    Color.Transparent
+                                                ),
+                                                center = Offset(size.width * 0.62f, size.height * 0.60f),
+                                                radius = size.minDimension * 0.44f
+                                            ),
+                                            center = Offset(size.width * 0.62f, size.height * 0.60f),
+                                            radius = size.minDimension * 0.44f
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(224.dp)
+                                        .graphicsLayer {
+                                            scaleX = artBreathScale
+                                            scaleY = artBreathScale
+                                        }
+                                        .shadow(
+                                            elevation = (22.dp * glowFactor + 6.dp),
+                                            shape = RoundedCornerShape(28.dp),
+                                            ambientColor = glowStart,
+                                            spotColor = glowEnd
+                                        )
+                                        .clip(RoundedCornerShape(28.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                                ) {
+                                    AnimatedContent(
+                                        targetState = track,
+                                        transitionSpec = {
+                                            (fadeIn(tween(260)) + scaleIn(initialScale = 0.92f, animationSpec = tween(260)))
+                                                .togetherWith(fadeOut(tween(180)) + scaleOut(targetScale = 0.92f, animationSpec = tween(180)))
+                                        },
+                                        modifier = Modifier.matchParentSize(),
+                                        label = "fullPlayerArtworkSwitch"
+                                    ) { current ->
+                                        TrackArtwork(
+                                            track = current,
+                                            contentDescription = "${current.title} album art",
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
-                        // Live Audio Spectrum Visualizer strip
-                        LiveWaveformStrip(
-                            isPlaying = playbackState.playing,
-                            barCount = 26,
-                            modifier = Modifier
-                                .fillMaxWidth(0.75f)
-                                .height(20.dp)
+                        // Interactive 24-band Audio Spectrum Visualizer
+                        AudioSpectrumVisualizer(
+                            playbackState = playbackState,
+                            track = track,
+                            modifier = Modifier.fillMaxWidth()
                         )
 
                         Spacer(modifier = Modifier.height(10.dp))
@@ -1464,12 +1882,12 @@ fun FullPlayerSheet(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Modern Glassmorphic Studio Action Dock (Watch/Offline · EQ · Queue · Speed · Timer · Playlist)
+                // Modern Glassmorphic Studio Action Dock (Watch/Lyrics · EQ · Queue · Speed · Timer · Playlist)
                 ModernPlayerActionDock(
                     track = track,
                     playbackState = playbackState,
                     sleepTimerState = sleepTimerState,
-                    isOfflineDownloaded = isOfflineDownloaded,
+                    showLyricsMode = showLyricsMode,
                     onWatchClick = {
                         val ytUrl = "https://www.youtube.com/watch?v=${track.youtubeVideoId}"
                         runCatching {
@@ -1478,7 +1896,7 @@ fun FullPlayerSheet(
                             )
                         }
                     },
-                    onDownloadClick = onDownloadClick,
+                    onToggleLyrics = { showLyricsMode = !showLyricsMode },
                     onOpenEqualizer = onOpenEqualizer,
                     onOpenQueue = onOpenQueue,
                     onCyclePlaybackSpeed = onCyclePlaybackSpeed,
@@ -1495,9 +1913,9 @@ private fun ModernPlayerActionDock(
     track: Track,
     playbackState: PlaybackUiState,
     sleepTimerState: SleepTimerState,
-    isOfflineDownloaded: Boolean,
+    showLyricsMode: Boolean,
     onWatchClick: () -> Unit,
-    onDownloadClick: () -> Unit,
+    onToggleLyrics: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenQueue: () -> Unit,
     onCyclePlaybackSpeed: () -> Unit,
@@ -1555,11 +1973,11 @@ private fun ModernPlayerActionDock(
                     )
                 } else {
                     ModernDockActionTile(
-                        icon = if (isOfflineDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.DownloadForOffline,
-                        label = if (isOfflineDownloaded) "Saved" else "Offline",
-                        isActive = isOfflineDownloaded,
+                        icon = Icons.Rounded.Lyrics,
+                        label = if (showLyricsMode) "Player" else "Lyrics",
+                        isActive = showLyricsMode,
                         accent = MaterialTheme.colorScheme.secondary,
-                        onClick = onDownloadClick,
+                        onClick = onToggleLyrics,
                         modifier = Modifier.weight(1f)
                     )
                 }

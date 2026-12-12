@@ -142,6 +142,8 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.OnlineSearchScreen
 import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalPlayerGlowEnabled
+import com.example.ui.theme.LocalPulseGlowColors
 import com.example.ui.theme.SoundPulseTheme
 import com.example.ui.theme.resolveAppStrings
 import com.example.viewmodel.MusicViewModel
@@ -267,6 +269,8 @@ private fun SoundPulseApp(
 
     val darkTheme by viewModel.darkThemeEnabled.collectAsStateWithLifecycle()
     val appThemeStyle by viewModel.appThemeStyle.collectAsStateWithLifecycle()
+    val playerGlowEnabled by viewModel.playerGlowEnabled.collectAsStateWithLifecycle()
+    val dynamicArtworkColors by viewModel.dynamicArtworkColors.collectAsStateWithLifecycle()
     val backgroundPlayEnabled by viewModel.backgroundPlayEnabled.collectAsStateWithLifecycle()
     val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
     val crossfadeSec by viewModel.crossfadeSec.collectAsStateWithLifecycle()
@@ -278,7 +282,6 @@ private fun SoundPulseApp(
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val audioOutputState by viewModel.audioOutputState.collectAsStateWithLifecycle()
     val offlineTracks by viewModel.offlineTracks.collectAsStateWithLifecycle()
-    val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val userProfileState by viewModel.userProfileState.collectAsStateWithLifecycle()
     val playlistsState by viewModel.playlistsState.collectAsStateWithLifecycle()
     val likedTracksState by viewModel.likedTracksState.collectAsStateWithLifecycle()
@@ -660,7 +663,20 @@ private fun SoundPulseApp(
     }
 
     CompositionLocalProvider(LocalAppStrings provides appStrings) {
-    SoundPulseTheme(themeStyle = appThemeStyle) {
+    SoundPulseTheme(
+        themeStyle = appThemeStyle,
+        darkBaseForAuto = darkTheme,
+        dynamicArtworkColors = dynamicArtworkColors,
+        playerGlowEnabled = playerGlowEnabled
+    ) {
+        val (glowStart, glowEnd) = LocalPulseGlowColors.current
+        val glowEnabled = LocalPlayerGlowEnabled.current
+        val bgGlowFactor by animateFloatAsState(
+            targetValue = if (glowEnabled) 1f else 0.35f,
+            animationSpec = tween(420),
+            label = "bgGlowFactor"
+        )
+        val isDarkActive = if (appThemeStyle == com.example.ui.theme.AppThemeStyle.AUTO_ARTWORK) darkTheme else appThemeStyle.isDark
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -668,9 +684,9 @@ private fun SoundPulseApp(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            appThemeStyle.glowStart.copy(alpha = if (appThemeStyle.isDark) 0.14f else 0.18f),
+                            glowStart.copy(alpha = (if (isDarkActive) 0.16f else 0.18f) * bgGlowFactor),
                             Color.Transparent,
-                            appThemeStyle.glowEnd.copy(alpha = if (appThemeStyle.isDark) 0.10f else 0.14f)
+                            glowEnd.copy(alpha = (if (isDarkActive) 0.12f else 0.14f) * bgGlowFactor)
                         )
                     )
                 )
@@ -844,8 +860,6 @@ private fun SoundPulseApp(
                                     lyricsState = lyricsState,
                                     historyState = historyState,
                                     likedTrackIds = likedIds,
-                                    offlineTrackIds = offlineIds,
-                                    downloadProgress = downloadProgress,
                                     allTracks = allTracks,
                                     availableUpdate = availableUpdate,
                                     onDownloadUpdate = handleDownloadUpdate,
@@ -872,13 +886,6 @@ private fun SoundPulseApp(
                                     onOpenSettings = openSettings,
                                     onPlayTrack = viewModel::playTrack,
                                     onToggleLike = viewModel::toggleLike,
-                                    onDownloadClick = { track ->
-                                        if (offlineIds.contains(track.id)) {
-                                            viewModel.removeOfflineTrack(track.id)
-                                        } else {
-                                            viewModel.downloadTrack(track)
-                                        }
-                                    },
                                     onAddToPlaylistClick = { trackForPlaylistSheet = it },
                                     onPlayNextClick = viewModel::playNext,
                                     onAddToQueueClick = viewModel::addToQueue
@@ -889,17 +896,8 @@ private fun SoundPulseApp(
                                     allTracks = allTracks,
                                     playbackState = playbackState,
                                     likedTrackIds = likedIds,
-                                    offlineTrackIds = offlineIds,
-                                    downloadProgress = downloadProgress,
                                     onPlayTrack = viewModel::playTrack,
                                     onToggleLike = viewModel::toggleLike,
-                                    onDownloadClick = { track ->
-                                        if (offlineIds.contains(track.id)) {
-                                            viewModel.removeOfflineTrack(track.id)
-                                        } else {
-                                            viewModel.downloadTrack(track)
-                                        }
-                                    },
                                     onAddToPlaylistClick = { trackForPlaylistSheet = it },
                                     onPlayNextClick = viewModel::playNext,
                                     onAddToQueueClick = viewModel::addToQueue,
@@ -912,8 +910,6 @@ private fun SoundPulseApp(
                                     trendingOnlineTracks = trendingOnlineTracks,
                                     playbackState = playbackState,
                                     likedTrackIds = likedIds,
-                                    offlineTrackIds = offlineIds,
-                                    downloadProgress = downloadProgress,
                                     onlineSearchResults = onlineSearchResults,
                                     isSearchingOnline = isSearchingOnline,
                                     onlineSearchError = onlineSearchError,
@@ -928,13 +924,6 @@ private fun SoundPulseApp(
                                     onClearOnlineSearch = viewModel::clearOnlineSearch,
                                     onPlayTrack = viewModel::playTrack,
                                     onToggleLike = viewModel::toggleLike,
-                                    onDownloadClick = { track ->
-                                        if (offlineIds.contains(track.id)) {
-                                            viewModel.removeOfflineTrack(track.id)
-                                        } else {
-                                            viewModel.downloadTrack(track)
-                                        }
-                                    },
                                     onAddToPlaylistClick = { trackForPlaylistSheet = it },
                                     onOpenSettings = openSettings
                                 )
@@ -947,21 +936,11 @@ private fun SoundPulseApp(
                                     playlistsState = playlistsState,
                                     likedTracksState = likedTracksState,
                                     historyState = historyState,
-                                    offlineTrackIds = offlineIds,
-                                    downloadProgress = downloadProgress,
                                     onCreatePlaylistClick = { showCreatePlaylistDialog = true },
-                                    onTogglePlaylistOffline = viewModel::togglePlaylistOffline,
                                     onDeletePlaylist = viewModel::deletePlaylist,
                                     onRemoveTrackFromPlaylist = viewModel::removeTrackFromPlaylist,
                                     onPlayTrack = viewModel::playTrack,
                                     onToggleLike = viewModel::toggleLike,
-                                    onDownloadClick = { track ->
-                                        if (offlineIds.contains(track.id)) {
-                                            viewModel.removeOfflineTrack(track.id)
-                                        } else {
-                                            viewModel.downloadTrack(track)
-                                        }
-                                    },
                                     onAddToPlaylistClick = { trackForPlaylistSheet = it },
                                     onOpenSettings = openSettings
                                 )
@@ -977,6 +956,7 @@ private fun SoundPulseApp(
                                     isScanningDevice = isScanningDevice,
                                     darkThemeEnabled = darkTheme,
                                     selectedTheme = appThemeStyle,
+                                    playerGlowEnabled = playerGlowEnabled,
                                     backgroundPlayEnabled = backgroundPlayEnabled,
                                     playbackSpeed = playbackSpeed,
                                     crossfadeSec = crossfadeSec,
@@ -1017,18 +997,18 @@ private fun SoundPulseApp(
                                     onOpenSleepTimer = { showSleepTimerSheet = true },
                                     onWifiQualitySelected = viewModel::setWifiQuality,
                                     onCellularQualitySelected = viewModel::setCellularQuality,
-                                    onDownloadQualitySelected = viewModel::setDownloadQuality,
-                                    onDownloadWifiOnlyChanged = viewModel::setDownloadWifiOnly,
                                     onEqPresetSelected = viewModel::setEqualizerPreset,
                                     onGaplessChanged = viewModel::setGaplessPlayback,
                                     onDarkThemeChanged = viewModel::setDarkThemeEnabled,
                                     onThemeStyleSelected = viewModel::setAppThemeStyle,
+                                    onAutoArtworkThemeChanged = viewModel::setAutoArtworkThemeEnabled,
+                                    onPlayerGlowChanged = viewModel::setPlayerGlowEnabled,
                                     onBackgroundPlayChanged = viewModel::setBackgroundPlayEnabled,
                                     onPlaybackSpeedSelected = viewModel::setPlaybackSpeed,
                                     onCrossfadeSelected = viewModel::setCrossfadeSec,
                                     onLanguageSelected = viewModel::setAppLanguage,
                                     onPinWidgetClick = pinWidgetToHome,
-                                    onClearDownloads = viewModel::clearAllDownloads
+                                    onClearDownloads = viewModel::clearImportedAudio
                                 )
                             }
                         }
@@ -1090,7 +1070,6 @@ private fun SoundPulseApp(
                     isVisible = showFullPlayer,
                     initialShowLyrics = openPlayerInLyricsMode,
                     isLiked = activeTrack != null && likedIds.contains(activeTrack.id),
-                    isOfflineDownloaded = activeTrack != null && offlineIds.contains(activeTrack.id),
                     isYouTubeSignedIn = youtubeEmbedState.isYouTubeSignedIn,
                     onYouTubeSignInClick = { showYouTubeSignInDialog = true },
                     onDismiss = {
@@ -1104,15 +1083,6 @@ private fun SoundPulseApp(
                     onToggleShuffle = viewModel::toggleShuffle,
                     onCycleRepeat = viewModel::cycleRepeatMode,
                     onToggleLike = { activeTrack?.let(viewModel::toggleLike) },
-                    onDownloadClick = {
-                        activeTrack?.let { track ->
-                            if (offlineIds.contains(track.id)) {
-                                viewModel.removeOfflineTrack(track.id)
-                            } else {
-                                viewModel.downloadTrack(track)
-                            }
-                        }
-                    },
                     onAddToPlaylistClick = {
                         activeTrack?.let { trackForPlaylistSheet = it }
                     },
@@ -1169,7 +1139,9 @@ private fun SoundPulseApp(
         if (showThemeStudioSheet) {
             ThemeStudioSheet(
                 selectedTheme = appThemeStyle,
+                playerGlowEnabled = playerGlowEnabled,
                 onSelectTheme = viewModel::setAppThemeStyle,
+                onPlayerGlowChanged = viewModel::setPlayerGlowEnabled,
                 onDismiss = { showThemeStudioSheet = false }
             )
         }

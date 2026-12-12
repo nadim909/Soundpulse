@@ -99,8 +99,6 @@ fun OnlineSearchScreen(
     trendingOnlineTracks: List<Track>,
     playbackState: PlaybackUiState,
     likedTrackIds: Set<String>,
-    offlineTrackIds: Set<String>,
-    downloadProgress: Map<String, Float>,
     onlineSearchResults: List<Track>,
     isSearchingOnline: Boolean,
     onlineSearchError: String?,
@@ -115,7 +113,6 @@ fun OnlineSearchScreen(
     onClearOnlineSearch: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
-    onDownloadClick: (Track) -> Unit,
     onAddToPlaylistClick: (Track) -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -586,11 +583,8 @@ fun OnlineSearchScreen(
                             track = track,
                             isPlayingNow = playbackState.currentTrack?.id == track.id,
                             isLiked = likedTrackIds.contains(track.id),
-                            isOfflineDownloaded = offlineTrackIds.contains(track.id),
-                            downloadProgress = downloadProgress[track.id],
                             onPlayClick = { onPlayTrack(track, onlineSearchResults) },
                             onLikeClick = { onToggleLike(track) },
-                            onDownloadClick = { onDownloadClick(track) },
                             onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                             modifier = Modifier.animateItem()
                         )
@@ -631,11 +625,8 @@ fun OnlineSearchScreen(
                         track = track,
                         isPlayingNow = playbackState.currentTrack?.id == track.id,
                         isLiked = likedTrackIds.contains(track.id),
-                        isOfflineDownloaded = offlineTrackIds.contains(track.id),
-                        downloadProgress = downloadProgress[track.id],
                         onPlayClick = { onPlayTrack(track, trendingOnlineTracks) },
                         onLikeClick = { onToggleLike(track) },
-                        onDownloadClick = { onDownloadClick(track) },
                         onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                         modifier = Modifier.animateItem()
                     )
@@ -696,11 +687,8 @@ fun OnlineSearchScreen(
                         track = track,
                         isPlayingNow = playbackState.currentTrack?.id == track.id,
                         isLiked = likedTrackIds.contains(track.id),
-                        isOfflineDownloaded = offlineTrackIds.contains(track.id),
-                        downloadProgress = downloadProgress[track.id],
                         onPlayClick = { onPlayTrack(track, localMatches) },
                         onLikeClick = { onToggleLike(track) },
-                        onDownloadClick = { onDownloadClick(track) },
                         onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                         modifier = Modifier.animateItem()
                     )

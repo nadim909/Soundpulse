@@ -39,7 +39,11 @@ data class AppStrings(
     val sortLabel: String,
     val speedLabel: String,
     val crossfadeLabel: String,
-    val pinWidgetButton: String
+    val pinWidgetButton: String,
+    val playerGlowTitle: String,
+    val playerGlowDesc: String,
+    val autoSongThemeTitle: String,
+    val autoSongThemeDesc: String
 )
 
 val EnglishAppStrings = AppStrings(
@@ -54,7 +58,7 @@ val EnglishAppStrings = AppStrings(
     topicLanguage = "Language",
     topicInterface = "Interface & Theme",
     topicAudio = "Audio, Equalizer & Sleep Timer",
-    topicQuality = "Streaming & Download Quality",
+    topicQuality = "Streaming Quality",
     topicLibrary = "Song Library & Phone Scan",
     topicHeadset = "Headset, Bluetooth & Speakers",
     topicWidgets = "HomeScreen Widgets",
@@ -77,7 +81,11 @@ val EnglishAppStrings = AppStrings(
     sortLabel = "Sort",
     speedLabel = "Speed",
     crossfadeLabel = "Crossfade",
-    pinWidgetButton = "Add Widget to Home Screen"
+    pinWidgetButton = "Add Widget to Home Screen",
+    playerGlowTitle = "Player Ambient Glow",
+    playerGlowDesc = "Soft aura glow behind player & album artwork",
+    autoSongThemeTitle = "Auto Song-Art Theme",
+    autoSongThemeDesc = "Automatically adapts app colors when song changes"
 )
 
 val BanglaAppStrings = AppStrings(
@@ -92,7 +100,7 @@ val BanglaAppStrings = AppStrings(
     topicLanguage = "ভাষা (Language)",
     topicInterface = "ইন্টারফেস ও থিম",
     topicAudio = "অডিও, ইকুয়ালাইজার ও স্লিপ টাইমার",
-    topicQuality = "স্ট্রিমিং ও ডাউনলোড কোয়ালিটি",
+    topicQuality = "স্ট্রিমিং কোয়ালিটি",
     topicLibrary = "গানের লাইব্রেরি ও ফোন স্ক্যান",
     topicHeadset = "হেডসেট, ব্লুটুথ ও স্পিকার",
     topicWidgets = "হোম স্ক্রিন উইজেট",
@@ -115,7 +123,11 @@ val BanglaAppStrings = AppStrings(
     sortLabel = "সর্ট",
     speedLabel = "স্পিড",
     crossfadeLabel = "ক্রসফেড",
-    pinWidgetButton = "হোম স্ক্রিনে উইজেট যোগ করুন"
+    pinWidgetButton = "হোম স্ক্রিনে উইজেট যোগ করুন",
+    playerGlowTitle = "প্লেয়ার অ্যাম্বিয়েন্ট গ্লো",
+    playerGlowDesc = "অ্যালবাম আর্ট ও প্লেয়ারের পেছনে সফট গ্লো ইফেক্ট",
+    autoSongThemeTitle = "অটো সং-আর্ট থিম",
+    autoSongThemeDesc = "প্রতিটি গান পরিবর্তনে কভার ছবি থেকে অটো থিম সেট হবে"
 )
 
 fun resolveAppStrings(language: AppLanguage): AppStrings {

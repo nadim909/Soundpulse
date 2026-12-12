@@ -60,7 +60,6 @@ import com.example.media.AudioOutputState
 import com.example.model.AppLanguage
 import com.example.model.AppMetricsSummary
 import com.example.model.AppReleaseInfo
-import com.example.model.DownloadQuality
 import com.example.model.EqualizerPreset
 import com.example.model.EqualizerState
 import com.example.model.SleepTimerState
@@ -85,7 +84,7 @@ private enum class SettingsTopic(
     ),
     INTERFACE(
         icon = Icons.Rounded.Palette,
-        searchKeywords = "theme dark light acid ember frost crimson studio appearance"
+        searchKeywords = "theme dark light acid ember frost crimson studio appearance glow ambient auto song cover color"
     ),
     AUDIO(
         icon = Icons.Rounded.GraphicEq,
@@ -93,7 +92,7 @@ private enum class SettingsTopic(
     ),
     STREAMING_QUALITY(
         icon = Icons.Rounded.HighQuality,
-        searchKeywords = "wifi cellular quality bitrate offline download"
+        searchKeywords = "wifi cellular quality bitrate streaming"
     ),
     LIBRARY_SCAN(
         icon = Icons.Rounded.LibraryMusic,
@@ -146,6 +145,7 @@ fun AudioSettingsScreen(
     isScanningDevice: Boolean,
     darkThemeEnabled: Boolean,
     selectedTheme: AppThemeStyle = AppThemeStyle.CRIMSON_PULSE,
+    playerGlowEnabled: Boolean = true,
     backgroundPlayEnabled: Boolean = true,
     playbackSpeed: Float = 1.0f,
     crossfadeSec: Int = 0,
@@ -175,12 +175,12 @@ fun AudioSettingsScreen(
     onOpenSleepTimer: () -> Unit = {},
     onWifiQualitySelected: (StreamQuality) -> Unit,
     onCellularQualitySelected: (StreamQuality) -> Unit,
-    onDownloadQualitySelected: (DownloadQuality) -> Unit,
-    onDownloadWifiOnlyChanged: (Boolean) -> Unit,
     onEqPresetSelected: (EqualizerPreset) -> Unit,
     onGaplessChanged: (Boolean) -> Unit,
     onDarkThemeChanged: (Boolean) -> Unit,
     onThemeStyleSelected: (AppThemeStyle) -> Unit = {},
+    onAutoArtworkThemeChanged: (Boolean) -> Unit = {},
+    onPlayerGlowChanged: (Boolean) -> Unit = {},
     onBackgroundPlayChanged: (Boolean) -> Unit = {},
     onPlaybackSpeedSelected: (Float) -> Unit = {},
     onCrossfadeSelected: (Int) -> Unit = {},
@@ -197,9 +197,7 @@ fun AudioSettingsScreen(
     val profile = (profileState as? UiState.Success)?.data
     val wifiQuality = StreamQuality.fromRaw(profile?.streamingQualityWifi)
     val cellularQuality = StreamQuality.fromRaw(profile?.streamingQualityCellular)
-    val downloadQuality = DownloadQuality.fromRaw(profile?.downloadQuality)
     val eqPreset = equalizerState.preset
-    val downloadWifiOnly = profile?.downloadOverWifiOnly ?: true
     val gapless = profile?.gaplessPlayback ?: true
 
     val visibleTopics = remember(developerModeUnlocked, searchQuery, strings) {
@@ -381,7 +379,10 @@ fun AudioSettingsScreen(
                                 InterfaceTopicPage(
                                     selectedTheme = selectedTheme,
                                     darkThemeEnabled = darkThemeEnabled,
+                                    playerGlowEnabled = playerGlowEnabled,
                                     onThemeStyleSelected = onThemeStyleSelected,
+                                    onAutoArtworkThemeChanged = onAutoArtworkThemeChanged,
+                                    onPlayerGlowChanged = onPlayerGlowChanged,
                                     onDarkThemeChanged = onDarkThemeChanged
                                 )
                             }
@@ -406,12 +407,8 @@ fun AudioSettingsScreen(
                                 StreamingQualityTopicPage(
                                     wifiQuality = wifiQuality,
                                     cellularQuality = cellularQuality,
-                                    downloadQuality = downloadQuality,
-                                    downloadWifiOnly = downloadWifiOnly,
                                     onWifiQualitySelected = onWifiQualitySelected,
-                                    onCellularQualitySelected = onCellularQualitySelected,
-                                    onDownloadQualitySelected = onDownloadQualitySelected,
-                                    onDownloadWifiOnlyChanged = onDownloadWifiOnlyChanged
+                                    onCellularQualitySelected = onCellularQualitySelected
                                 )
                             }
                             SettingsTopic.LIBRARY_SCAN -> {

@@ -46,6 +46,8 @@ class AudioPreferencesDataStore(context: Context) {
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val CROSSFADE_SEC = intPreferencesKey("crossfade_sec")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val PLAYER_GLOW_ENABLED = booleanPreferencesKey("player_glow_enabled")
+        val LAST_MANUAL_THEME = stringPreferencesKey("last_manual_theme")
     }
 
     val installIdFlow: Flow<String?> = appContext.audioPrefsDataStore.data.map { prefs ->
@@ -81,12 +83,17 @@ class AudioPreferencesDataStore(context: Context) {
         prefs[Keys.OFFLINE_MODE] ?: false
     }
 
+    val playerGlowEnabled: Flow<Boolean> = appContext.audioPrefsDataStore.data.map { prefs ->
+        prefs[Keys.PLAYER_GLOW_ENABLED] ?: true
+    }
+
     val darkThemeEnabled: Flow<Boolean> = appContext.audioPrefsDataStore.data.map { prefs ->
         val rawStyle = prefs[Keys.APP_THEME_STYLE]
-        if (!rawStyle.isNullOrBlank()) {
-            AppThemeStyle.fromRaw(rawStyle).isDark
-        } else {
+        val resolved = AppThemeStyle.fromRaw(rawStyle, darkFallback = prefs[Keys.DARK_THEME] ?: true)
+        if (resolved == AppThemeStyle.AUTO_ARTWORK || rawStyle.isNullOrBlank()) {
             prefs[Keys.DARK_THEME] ?: true
+        } else {
+            resolved.isDark
         }
     }
 
@@ -198,16 +205,20 @@ class AudioPreferencesDataStore(context: Context) {
         }
     }
 
+    suspend fun setPlayerGlowEnabled(enabled: Boolean) {
+        appContext.audioPrefsDataStore.edit { prefs ->
+            prefs[Keys.PLAYER_GLOW_ENABLED] = enabled
+        }
+    }
+
     suspend fun setDarkThemeEnabled(enabled: Boolean) {
         appContext.audioPrefsDataStore.edit { prefs ->
             prefs[Keys.DARK_THEME] = enabled
             val current = AppThemeStyle.fromRaw(prefs[Keys.APP_THEME_STYLE], darkFallback = enabled)
-            if (current.isDark != enabled) {
-                prefs[Keys.APP_THEME_STYLE] = if (enabled) {
-                    AppThemeStyle.CRIMSON_PULSE.name
-                } else {
-                    AppThemeStyle.FROST_GLASS.name
-                }
+            if (current != AppThemeStyle.AUTO_ARTWORK && current.isDark != enabled) {
+                val fallback = if (enabled) AppThemeStyle.CRIMSON_PULSE else AppThemeStyle.FROST_GLASS
+                prefs[Keys.APP_THEME_STYLE] = fallback.name
+                prefs[Keys.LAST_MANUAL_THEME] = fallback.name
             }
         }
     }
@@ -215,7 +226,32 @@ class AudioPreferencesDataStore(context: Context) {
     suspend fun setAppThemeStyle(style: AppThemeStyle) {
         appContext.audioPrefsDataStore.edit { prefs ->
             prefs[Keys.APP_THEME_STYLE] = style.name
-            prefs[Keys.DARK_THEME] = style.isDark
+            if (style != AppThemeStyle.AUTO_ARTWORK) {
+                prefs[Keys.DARK_THEME] = style.isDark
+                prefs[Keys.LAST_MANUAL_THEME] = style.name
+            }
+        }
+    }
+
+    suspend fun setAutoArtworkThemeEnabled(enabled: Boolean) {
+        appContext.audioPrefsDataStore.edit { prefs ->
+            if (enabled) {
+                val current = AppThemeStyle.fromRaw(
+                    prefs[Keys.APP_THEME_STYLE],
+                    darkFallback = prefs[Keys.DARK_THEME] ?: true
+                )
+                if (current != AppThemeStyle.AUTO_ARTWORK) {
+                    prefs[Keys.LAST_MANUAL_THEME] = current.name
+                }
+                prefs[Keys.APP_THEME_STYLE] = AppThemeStyle.AUTO_ARTWORK.name
+            } else {
+                val darkPref = prefs[Keys.DARK_THEME] ?: true
+                val restored = AppThemeStyle.fromRaw(prefs[Keys.LAST_MANUAL_THEME], darkFallback = darkPref)
+                    .takeIf { it != AppThemeStyle.AUTO_ARTWORK }
+                    ?: if (darkPref) AppThemeStyle.CRIMSON_PULSE else AppThemeStyle.FROST_GLASS
+                prefs[Keys.APP_THEME_STYLE] = restored.name
+                prefs[Keys.DARK_THEME] = restored.isDark
+            }
         }
     }
 

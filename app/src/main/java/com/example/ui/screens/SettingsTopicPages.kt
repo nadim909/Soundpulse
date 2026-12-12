@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
@@ -65,6 +67,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -104,7 +107,6 @@ import com.example.media.AudioOutputState
 import com.example.model.AppLanguage
 import com.example.model.AppMetricsSummary
 import com.example.model.AppReleaseInfo
-import com.example.model.DownloadQuality
 import com.example.model.EqualizerPreset
 import com.example.model.SleepTimerState
 import com.example.model.StreamQuality
@@ -468,9 +470,14 @@ internal fun WidgetsTopicPage(
 internal fun InterfaceTopicPage(
     selectedTheme: AppThemeStyle,
     darkThemeEnabled: Boolean,
+    playerGlowEnabled: Boolean,
     onThemeStyleSelected: (AppThemeStyle) -> Unit,
+    onAutoArtworkThemeChanged: (Boolean) -> Unit,
+    onPlayerGlowChanged: (Boolean) -> Unit,
     onDarkThemeChanged: (Boolean) -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    val isAutoTheme = selectedTheme == AppThemeStyle.AUTO_ARTWORK
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         shape = RoundedCornerShape(20.dp),
@@ -499,6 +506,77 @@ internal fun InterfaceTopicPage(
             )
 
             Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(strings.autoSongThemeTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            strings.autoSongThemeDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = isAutoTheme,
+                    onCheckedChange = onAutoArtworkThemeChanged,
+                    modifier = Modifier.testTag("settings_auto_song_theme_switch")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Flare,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(strings.playerGlowTitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            strings.playerGlowDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = playerGlowEnabled,
+                    onCheckedChange = onPlayerGlowChanged,
+                    modifier = Modifier.testTag("settings_player_glow_switch")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            Spacer(modifier = Modifier.height(14.dp))
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -506,7 +584,7 @@ internal fun InterfaceTopicPage(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.DarkMode, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text("Dark Mode Interface", style = MaterialTheme.typography.titleSmall)
                         Text(
@@ -516,9 +594,11 @@ internal fun InterfaceTopicPage(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Switch(
                     checked = darkThemeEnabled,
-                    onCheckedChange = onDarkThemeChanged
+                    onCheckedChange = onDarkThemeChanged,
+                    modifier = Modifier.testTag("settings_dark_mode_switch")
                 )
             }
         }
@@ -731,12 +811,8 @@ internal fun AudioTopicPage(
 internal fun StreamingQualityTopicPage(
     wifiQuality: StreamQuality,
     cellularQuality: StreamQuality,
-    downloadQuality: DownloadQuality,
-    downloadWifiOnly: Boolean,
     onWifiQualitySelected: (StreamQuality) -> Unit,
-    onCellularQualitySelected: (StreamQuality) -> Unit,
-    onDownloadQualitySelected: (DownloadQuality) -> Unit,
-    onDownloadWifiOnlyChanged: (Boolean) -> Unit
+    onCellularQualitySelected: (StreamQuality) -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -752,7 +828,7 @@ internal fun StreamingQualityTopicPage(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Streaming & Downloads",
+                    text = "Streaming Quality",
                     style = MaterialTheme.typography.titleLarge
                 )
             }
@@ -801,45 +877,6 @@ internal fun StreamingQualityTopicPage(
                         )
                     )
                 }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "Offline Download Quality",
-                style = MaterialTheme.typography.titleSmall
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                DownloadQuality.entries.forEach { q ->
-                    FilterChip(
-                        selected = downloadQuality == q,
-                        onClick = { onDownloadQualitySelected(q) },
-                        label = { Text("${q.label} (${q.bitrateKbps}k)") }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Download over Wi-Fi only", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Save mobile data when caching offline playlists",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = downloadWifiOnly,
-                    onCheckedChange = onDownloadWifiOnlyChanged
-                )
             }
         }
     }
@@ -951,11 +988,11 @@ internal fun SongLibraryTopicPage(
                         tint = MaterialTheme.colorScheme.secondary
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Offline Audio Cache", style = MaterialTheme.typography.titleLarge)
+                    Text("Imported Audio Storage", style = MaterialTheme.typography.titleLarge)
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Cached Offline: ${offlineTracks.size} tracks (${"%.1f".format(totalOfflineMb)} MB)",
+                    text = "Imported Files: ${offlineTracks.size} tracks (${"%.1f".format(totalOfflineMb)} MB)",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -970,7 +1007,7 @@ internal fun SongLibraryTopicPage(
                 ) {
                     Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Clear Offline Cache")
+                    Text("Clear Imported Audio")
                 }
             }
         }

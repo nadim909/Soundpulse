@@ -208,7 +208,7 @@ class PlaybackController(
 
         if (filteredQueue.isEmpty() || filteredQueue.none { it.id == track.id }) {
             _uiState.update {
-                it.copy(errorMessage = "Offline Mode is active. Download this track first to play offline.")
+                it.copy(errorMessage = "Offline Mode is active. Only device or imported tracks can play.")
             }
             return
         }

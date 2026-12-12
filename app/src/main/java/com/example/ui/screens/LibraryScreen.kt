@@ -27,8 +27,6 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -44,7 +42,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -78,15 +75,11 @@ fun LibraryScreen(
     playlistsState: UiState<List<SyncedPlaylist>>,
     likedTracksState: UiState<List<LikedTrack>>,
     historyState: UiState<List<ListeningHistoryEntry>>,
-    offlineTrackIds: Set<String>,
-    downloadProgress: Map<String, Float>,
     onCreatePlaylistClick: () -> Unit,
-    onTogglePlaylistOffline: (SyncedPlaylist) -> Unit,
     onDeletePlaylist: (SyncedPlaylist) -> Unit,
     onRemoveTrackFromPlaylist: (SyncedPlaylist, String) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
-    onDownloadClick: (Track) -> Unit,
     onAddToPlaylistClick: (Track) -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -167,7 +160,7 @@ fun LibraryScreen(
         // Synced Playlists
         item {
             Text(
-                text = "Playlists & Offline Downloads",
+                text = "Playlists",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -218,7 +211,7 @@ fun LibraryScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Create a playlist to organize songs and save them for offline playback.",
+                                    text = "Create a playlist to organize and play your favorite songs.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -227,12 +220,9 @@ fun LibraryScreen(
                     }
                 } else {
                     items(playlists, key = { it.id }) { playlist ->
-                        val cachedCount = playlist.trackIds.count { offlineTrackIds.contains(it) }
                         PlaylistCard(
                             playlist = playlist,
-                            cachedTrackCount = cachedCount,
                             onClick = { selectedPlaylist = playlist },
-                            onToggleOffline = { onTogglePlaylistOffline(playlist) },
                             onPlayAll = {
                                 val tracks = playlist.trackIds.mapNotNull { id ->
                                     allTracks.firstOrNull { it.id == id }
@@ -303,11 +293,8 @@ fun LibraryScreen(
                             track = track,
                             isPlayingNow = playbackState.currentTrack?.id == track.id,
                             isLiked = true,
-                            isOfflineDownloaded = offlineTrackIds.contains(track.id),
-                            downloadProgress = downloadProgress[track.id],
                             onPlayClick = { onPlayTrack(track, likedTracks) },
                             onLikeClick = { onToggleLike(track) },
-                            onDownloadClick = { onDownloadClick(track) },
                             onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                             modifier = Modifier.animateItem()
                         )
@@ -372,11 +359,8 @@ fun LibraryScreen(
                             track = track,
                             isPlayingNow = playbackState.currentTrack?.id == track.id,
                             isLiked = likedIds.contains(track.id),
-                            isOfflineDownloaded = offlineTrackIds.contains(track.id),
-                            downloadProgress = downloadProgress[track.id],
                             onPlayClick = { onPlayTrack(track, historyTracks.map { it.first }) },
                             onLikeClick = { onToggleLike(track) },
-                            onDownloadClick = { onDownloadClick(track) },
                             onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                             subtitleOverride = "$playCount plays · ${track.artist} · ${track.genre}",
                             modifier = Modifier.animateItem()
@@ -398,17 +382,13 @@ fun LibraryScreen(
             tracks = currentPlaylist.trackIds.mapNotNull { id -> allTracks.firstOrNull { it.id == id } },
             playbackState = playbackState,
             likedIds = likedIds,
-            offlineTrackIds = offlineTrackIds,
-            downloadProgress = downloadProgress,
             onDismiss = { selectedPlaylist = null },
-            onToggleOffline = { onTogglePlaylistOffline(currentPlaylist) },
             onDeletePlaylist = {
                 onDeletePlaylist(currentPlaylist)
                 selectedPlaylist = null
             },
             onPlayTrack = { track, queue -> onPlayTrack(track, queue) },
             onToggleLike = onToggleLike,
-            onDownloadClick = onDownloadClick,
             onRemoveTrack = { trackId -> onRemoveTrackFromPlaylist(currentPlaylist, trackId) }
         )
     }
@@ -417,9 +397,7 @@ fun LibraryScreen(
 @Composable
 private fun PlaylistCard(
     playlist: SyncedPlaylist,
-    cachedTrackCount: Int,
     onClick: () -> Unit,
-    onToggleOffline: () -> Unit,
     onPlayAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -471,9 +449,9 @@ private fun PlaylistCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${playlist.trackIds.size} tracks · $cachedTrackCount offline",
+                    text = "${playlist.trackIds.size} tracks",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (playlist.offlineSaved) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (playlist.description.isNotBlank()) {
                     Text(
@@ -484,20 +462,6 @@ private fun PlaylistCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-            IconButton(
-                onClick = onToggleOffline,
-                modifier = Modifier.minimumInteractiveComponentSize()
-            ) {
-                Icon(
-                    imageVector = if (playlist.offlineSaved) {
-                        Icons.Rounded.DownloadDone
-                    } else {
-                        Icons.Rounded.DownloadForOffline
-                    },
-                    contentDescription = "Toggle offline playlist",
-                    tint = if (playlist.offlineSaved) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
             IconButton(
                 onClick = onPlayAll,
@@ -522,14 +486,10 @@ private fun PlaylistDetailSheet(
     tracks: List<Track>,
     playbackState: PlaybackUiState,
     likedIds: Set<String>,
-    offlineTrackIds: Set<String>,
-    downloadProgress: Map<String, Float>,
     onDismiss: () -> Unit,
-    onToggleOffline: () -> Unit,
     onDeletePlaylist: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
-    onDownloadClick: (Track) -> Unit,
     onRemoveTrack: (String) -> Unit
 ) {
     ModalBottomSheet(
@@ -577,21 +537,9 @@ private fun PlaylistDetailSheet(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Available Offline",
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Switch(
-                        checked = playlist.offlineSaved,
-                        onCheckedChange = { onToggleOffline() }
-                    )
-                }
-
                 FilledTonalButton(
                     onClick = { if (tracks.isNotEmpty()) onPlayTrack(tracks.first(), tracks) },
                     enabled = tracks.isNotEmpty()
@@ -621,11 +569,8 @@ private fun PlaylistDetailSheet(
                             track = track,
                             isPlayingNow = playbackState.currentTrack?.id == track.id,
                             isLiked = likedIds.contains(track.id),
-                            isOfflineDownloaded = offlineTrackIds.contains(track.id),
-                            downloadProgress = downloadProgress[track.id],
                             onPlayClick = { onPlayTrack(track, tracks) },
                             onLikeClick = { onToggleLike(track) },
-                            onDownloadClick = { onDownloadClick(track) },
                             onAddToPlaylistClick = { onRemoveTrack(track.id) },
                             subtitleOverride = "${track.artist} · Tap + icon to remove",
                             modifier = Modifier.animateItem()
