@@ -1,73 +1,46 @@
-# SoundPulse
+<img width="1344" height="756" alt="1797142879969" src="https://github.com/user-attachments/assets/5ad437d8-dd55-4bc4-8d8a-fb43e43c3c9d" />
+App Information
+App Name: SoundPulse (Hi-Fi Studio)
+Developer: Nadim Hawladar (nadimhowladar909@gmail.com)
+Platform: Android (Kotlin, Jetpack Compose, Material Design 3, Media3 ExoPlayer)
 
-**SoundPulse** is a modern Android Hi-Fi music player and streaming app built with **Kotlin** and **Jetpack Compose**, developed by **Nadim Hawladar**. It combines local device audio playback, YouTube Music streaming, studio DSP audio controls, synced lyrics, Bluetooth telemetry, and optional cloud sync in a smooth Material Design 3 interface.
+1. Dual Music Engine (Local + Online & YouTube)
 
----
+Local Device Music Scanner: Automatically scans device audio storage and lets you browse songs by tracks or folders, with multiple sort options (Recently Added, Title A–Z, Artist A–Z, Longest First, Shortest First).
+Zero-Permission Audio Import: Import audio files directly from your device storage using the system file picker.
+Online Music Search & Trending Streams: Search and stream online music tracks and trending hits directly inside the app.
 
-## Features
+2.YouTube Integration & Link Player
 
-- **Local Music Library & Folder Browser**
-  - Automatically scans on-device audio files and supports zero-permission file import via Android's Storage Access Framework (`OpenDocument`).
-  - Browse all songs or switch to Folder view, filter by genre or offline availability, and sort by recently added, title, artist, or duration.
+Play YouTube, YouTube Music, and Shorts links via the Play YouTube Link dialog or by sharing/opening YouTube links directly with SoundPulse, complete with optional YouTube account sign-in and background playback support.
 
-- **YouTube Music Search & Direct Link Playback**
-  - Search YouTube tracks and browse trending music via the YouTube Data API v3.
-  - Paste or share any `youtube.com`, `youtu.be`, `music.youtube.com`, or Shorts link directly into SoundPulse—or open links straight from Android's share sheet and `ACTION_VIEW` intents.
-  - Supports Google Assistant `MEDIA_PLAY_FROM_SEARCH` voice playback (`"Hey Google, play ... on SoundPulse"`) and quick voice search in the Search tab.
+3. Studio Audio, Equalizer & Real-Time Visualizer
 
-- **Hi-Fi Audio Engine & Studio Controls**
-  - Powered by **AndroidX Media3 (ExoPlayer + MediaSession)** with background playback, notification controls, and a Home Screen widget.
-  - Built-in **5-Band Equalizer** with presets, Bass Boost, and Virtualizer.
-  - Adjustable playback speed (`0.75x` – `2.0x`), crossfade, gapless playback, drag-and-reorder queue manager, sleep timer, and a modern glassmorphic player action dock.
+5-Band Studio Equalizer & DSP Effects: Tune 60Hz, 230Hz, 910Hz, 3.6kHz, and 14kHz frequency bands, adjust Bass Boost and Virtualizer strength, or switch between presets (Studio Hi-Fi, Flat Reference, Deep Bass, Vocal Clarity, Late Night, Custom Tune).
+Advanced Playback Controls: Adjustable playback speed (0.75x to 2.0x), smooth song-to-song Crossfade (up to 12s), Gapless playback, Shuffle, Repeat (Off / All / One), and interactive Queue Management (reorder, play next, add to queue, or jump to any track).
+Sleep Timer: Stop playback automatically after a set number of minutes or after the current track finishes.
 
-- **Real-Time Synced Lyrics**
-  - Time-synced LRC lyrics view with active line highlighting, timestamp tap-to-seek, lyric offset adjustment, and manual lyrics search/matching.
+4. Dynamic Themes & Player Ambient Glow
+Auto Song-Art Theme
 
-- **Bluetooth & Audio Output Telemetry**
-  - Live connected device indicator (Phone Speaker, Wired Headset, USB Audio, Bluetooth), Bluetooth battery percentage badge, quick output switcher, and automatic pause on Bluetooth disconnect.
+Extracts vibrant colors directly from the currently playing song's cover artwork (or YouTube thumbnail) and smoothly transitions the entire app's color palette every time the track changes.
+Theme Studio Presets: Choose between Auto (Song Art), Crimson Noir, Acid Lime, Warm Ember, Frost Glass, and Daylight, plus a quick Dark/Light mode toggle.
+Player Ambient Glow: Multi-layered soft radial aura behind the album artwork and player backdrop that reacts to bass energy and can be toggled ON or OFF anytime from Settings or Theme Studio.
 
-- **Theme Studio & Bilingual UI**
-  - Multiple curated themes with smooth spring animations and live waveform visualizers.
-  - Full **English** and **Bangla** language support.
+5. Synced Lyrics & Identification
+Live Synced Lyrics (LRC)
 
-- **Guest Mode & Cloud Sync**
-  - Works out of the box in offline/local Guest mode using Room & DataStore.
-  - Optional **Google Sign-In** (Jetpack Credential Manager + Firebase Auth) to sync playlists, liked songs, listening history, and audio preferences via Cloud Firestore.
-  - Built-in in-app release update notifications backed by Firestore (`app_releases/latest`).
+Real-time scrolling lyrics panel and live lyric ticker inside the player with tap-to-seek timestamp navigation.
+Manual Lyrics Search & Sync Offset: Search and switch lyric candidates manually and fine-tune lyric timing offsets if a track's lyrics run ahead or behind
 
----
+6. Library & Cloud Sync
 
-## Tech Stack
+Library Organization: Manage liked songs, custom playlists, listening history, and offline-saved playlists in one place.
+Public Google Sign-In & Cloud Sync: Sign in with your Google account to sync your profile, playlists, liked tracks, and listening history via Firebase Firestore, or continue seamlessly in local Guest Mode powered by Room and DataStore.
 
-- **Language:** Kotlin
-- **UI:** Jetpack Compose, Material Design 3, Navigation Compose
-- **Audio & Media:** AndroidX Media3 (`media3-exoplayer`, `media3-session`)
-- **Local Persistence:** Room (with KSP), Jetpack DataStore Preferences
-- **Networking & Images:** OkHttp, Coil Compose
-- **Cloud & Auth:** Firebase Authentication, Cloud Firestore, Firebase Analytics, Jetpack Credential Manager
-- **Build & Config:** Gradle Kotlin DSL, Version Catalog (`libs.versions.toml`), Secrets Gradle Plugin
+7. Hardware Output, Widgets, Language & Updates
 
----
-
-## Project Setup
-
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/<your-username>/<your-repo>.git
-   cd <your-repo>
-   Configure API Keys
-2. Create a .env file in the project root (refer to .env.example):
-3. Configure Firebase (Optional for Cloud Sync & Analytics)
-Add your google-services.json file inside the app/ directory.
-4. Build & Run
-Open the project in Android Studio (AGP 9.1+, Min SDK 24 / Target SDK 36) or build via Gradle:./gradlew assembleDebug
-
-## Privacy & Permissions
-
-Local music files stay on your device and are never uploaded.
-Zero ads and no third-party ad tracking.
-Runtime permissions (READ_MEDIA_AUDIO / READ_EXTERNAL_STORAGE, BLUETOOTH_CONNECT, POST_NOTIFICATIONS) are requested only for their corresponding features.
-Developer
-Author: Nadim Hawladar
-Contact: nadimhowladar909@gmail.com
-Package ID: com.aistudio.soundpulse.mzkvqr
+Bluetooth & Audio Output Routing: View active output devices (Speaker, Wired Headset, Bluetooth) with live Bluetooth battery percentage badges and quick switching to the system media output panel.
+Home Screen Widget: Pin the SoundPulse live mini-player widget to your home screen for quick Play/Pause and Next/Previous track control.
+Bilingual Support: Switch cleanly between English, Bangla (বাংলা), and System Default.
+Built-in Privacy Policy & App Updates: Includes a full bilingual Privacy Policy page, install/update notifications, and in-app APK release updates
