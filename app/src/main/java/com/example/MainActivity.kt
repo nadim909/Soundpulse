@@ -745,6 +745,7 @@ private fun SoundPulseApp(
                                         },
                                         onPlayPauseClick = { viewModel.togglePlayPause() },
                                         onNextClick = { viewModel.skipNext() },
+                                        onPreviousClick = { viewModel.skipPrevious() },
                                         onAudioOutputClick = { showAudioOutputSheet = true }
                                     )
                                 }
@@ -1063,6 +1064,7 @@ private fun SoundPulseApp(
                                     },
                                     onPlayPauseClick = { viewModel.togglePlayPause() },
                                     onNextClick = { viewModel.skipNext() },
+                                    onPreviousClick = { viewModel.skipPrevious() },
                                     onAudioOutputClick = { showAudioOutputSheet = true }
                                 )
                             }

@@ -4,7 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -14,10 +16,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -27,10 +31,13 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -112,10 +119,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -133,6 +142,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -158,7 +168,9 @@ import com.example.model.coverDrawableForKey
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalPlayerGlowEnabled
 import com.example.ui.theme.LocalPulseGlowColors
+import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -775,10 +787,13 @@ fun MiniPlayerBar(
     onBarClick: () -> Unit,
     onPlayPauseClick: () -> Unit,
     onNextClick: () -> Unit,
+    onPreviousClick: (() -> Unit)? = null,
     onAudioOutputClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val track = playbackState.currentTrack ?: return
+    val swipeScope = rememberCoroutineScope()
+    val miniSwipeX = remember(track.id) { Animatable(0f) }
     val rawProgress = if (playbackState.durationMs > 0L) {
         (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
@@ -815,9 +830,51 @@ fun MiniPlayerBar(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
+            .pointerInput(track.id) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        val finalOffset = miniSwipeX.value
+                        swipeScope.launch {
+                            when {
+                                finalOffset <= -52f -> {
+                                    miniSwipeX.animateTo(-140f, tween(90))
+                                    onNextClick()
+                                    miniSwipeX.snapTo(0f)
+                                }
+                                finalOffset >= 52f -> {
+                                    miniSwipeX.animateTo(140f, tween(90))
+                                    (onPreviousClick ?: onNextClick)()
+                                    miniSwipeX.snapTo(0f)
+                                }
+                                else -> {
+                                    miniSwipeX.animateTo(
+                                        0f,
+                                        spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        swipeScope.launch {
+                            miniSwipeX.animateTo(0f, spring())
+                        }
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        swipeScope.launch {
+                            miniSwipeX.snapTo((miniSwipeX.value + dragAmount).coerceIn(-120f, 120f))
+                        }
+                    }
+                )
+            }
             .graphicsLayer {
                 scaleX = miniPressScale
                 scaleY = miniPressScale
+                translationX = miniSwipeX.value
+                alpha = (1f - abs(miniSwipeX.value) / 260f).coerceIn(0.6f, 1f)
             }
             .clip(RoundedCornerShape(18.dp))
             .clickable(
@@ -1031,6 +1088,12 @@ fun FullPlayerSheet(
     val track = playbackState.currentTrack ?: return
     val context = LocalContext.current
     var showLyricsMode by remember(initialShowLyrics, track.id) { mutableStateOf(initialShowLyrics) }
+    var isDockExpanded by rememberSaveable { mutableStateOf(false) }
+    val swipeScope = rememberCoroutineScope()
+    val songSwipeX = remember(track.id) { Animatable(0f) }
+    LaunchedEffect(track.id) {
+        songSwipeX.snapTo(0f)
+    }
 
     val glowEnabled = LocalPlayerGlowEnabled.current
     val (glowStart, glowEnd) = LocalPulseGlowColors.current
@@ -1099,7 +1162,7 @@ fun FullPlayerSheet(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 20.dp)
-                    .padding(top = 8.dp, bottom = 18.dp),
+                    .padding(top = 6.dp, bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Top bar: Collapse arrow + Audio output/battery pill + Lyrics toggle
@@ -1241,10 +1304,45 @@ fun FullPlayerSheet(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                     } else {
-                        // Compact Header for Local/Offline Lyrics View
+                        // Compact Header for Local/Offline Lyrics View (swipe left/right to change song)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pointerInput(track.id) {
+                                    detectHorizontalDragGestures(
+                                        onDragEnd = {
+                                            val finalOffset = songSwipeX.value
+                                            swipeScope.launch {
+                                                when {
+                                                    finalOffset <= -72f -> {
+                                                        songSwipeX.animateTo(-220f, tween(110))
+                                                        onNext()
+                                                        songSwipeX.snapTo(0f)
+                                                    }
+                                                    finalOffset >= 72f -> {
+                                                        songSwipeX.animateTo(220f, tween(110))
+                                                        onPrevious()
+                                                        songSwipeX.snapTo(0f)
+                                                    }
+                                                    else -> songSwipeX.animateTo(0f, spring())
+                                                }
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            swipeScope.launch { songSwipeX.animateTo(0f, spring()) }
+                                        },
+                                        onHorizontalDrag = { _, dragAmount ->
+                                            swipeScope.launch {
+                                                songSwipeX.snapTo((songSwipeX.value + dragAmount).coerceIn(-180f, 180f))
+                                            }
+                                        }
+                                    )
+                                }
+                                .graphicsLayer {
+                                    translationX = songSwipeX.value
+                                    alpha = (1f - abs(songSwipeX.value) / 360f).coerceIn(0.55f, 1f)
+                                }
                         ) {
                             TrackArtwork(
                                 track = track,
@@ -1301,12 +1399,107 @@ fun FullPlayerSheet(
                     Spacer(modifier = Modifier.height(8.dp))
                     }
                 } else {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .pointerInput(track.id) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        val finalOffset = songSwipeX.value
+                                        swipeScope.launch {
+                                            when {
+                                                finalOffset <= -76f -> {
+                                                    songSwipeX.animateTo(-260f, tween(115))
+                                                    onNext()
+                                                    songSwipeX.snapTo(0f)
+                                                }
+                                                finalOffset >= 76f -> {
+                                                    songSwipeX.animateTo(260f, tween(115))
+                                                    onPrevious()
+                                                    songSwipeX.snapTo(0f)
+                                                }
+                                                else -> {
+                                                    songSwipeX.animateTo(
+                                                        0f,
+                                                        spring(
+                                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                            stiffness = Spring.StiffnessMedium
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        swipeScope.launch { songSwipeX.animateTo(0f, spring()) }
+                                    },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        swipeScope.launch {
+                                            songSwipeX.snapTo((songSwipeX.value + dragAmount).coerceIn(-220f, 220f))
+                                        }
+                                    }
+                                )
+                            }
                     ) {
+                        val availableHeight = maxHeight
+                        val artOuterSize = (availableHeight - 148.dp).coerceIn(152.dp, 256.dp)
+                        val artInnerSize = artOuterSize * 0.84f
+                        val swipeAlpha = (1f - abs(songSwipeX.value) / 380f).coerceIn(0.45f, 1f)
+
+                        if (songSwipeX.value > 18f) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .padding(start = 6.dp)
+                                    .graphicsLayer {
+                                        alpha = (songSwipeX.value / 76f).coerceIn(0f, 1f)
+                                        scaleX = 0.85f + 0.2f * (songSwipeX.value / 76f).coerceIn(0f, 1f)
+                                        scaleY = scaleX
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipPrevious,
+                                    contentDescription = "Previous song",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.padding(10.dp).size(24.dp)
+                                )
+                            }
+                        } else if (songSwipeX.value < -18f) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = 6.dp)
+                                    .graphicsLayer {
+                                        alpha = (-songSwipeX.value / 76f).coerceIn(0f, 1f)
+                                        scaleX = 0.85f + 0.2f * (-songSwipeX.value / 76f).coerceIn(0f, 1f)
+                                        scaleY = scaleX
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = "Next song",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(10.dp).size(24.dp)
+                                )
+                            }
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .graphicsLayer {
+                                    translationX = songSwipeX.value
+                                    rotationZ = (songSwipeX.value / 28f).coerceIn(-6f, 6f)
+                                    alpha = swipeAlpha
+                                }
+                        ) {
                         if (track.isYouTubeStream && youTubePlayerHolder != null) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -1450,7 +1643,7 @@ fun FullPlayerSheet(
                             )
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(268.dp)
+                                modifier = Modifier.size(artOuterSize)
                             ) {
                                 if (glowFactor > 0.01f) {
                                     OrbitingAlbumGlow(
@@ -1458,26 +1651,26 @@ fun FullPlayerSheet(
                                         glowEnd = glowEnd,
                                         isPlaying = playbackState.playing,
                                         glowFactor = glowFactor,
-                                        artworkSize = 224.dp,
-                                        cornerRadius = 30.dp,
+                                        artworkSize = artInnerSize,
+                                        cornerRadius = 28.dp,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
 
                                 Box(
                                     modifier = Modifier
-                                        .size(224.dp)
+                                        .size(artInnerSize)
                                         .graphicsLayer {
                                             scaleX = artBreathScale
                                             scaleY = artBreathScale
                                         }
                                         .shadow(
-                                            elevation = (22.dp * glowFactor + 6.dp),
-                                            shape = RoundedCornerShape(28.dp),
+                                            elevation = (20.dp * glowFactor + 6.dp),
+                                            shape = RoundedCornerShape(26.dp),
                                             ambientColor = glowStart,
                                             spotColor = glowEnd
                                         )
-                                        .clip(RoundedCornerShape(28.dp))
+                                        .clip(RoundedCornerShape(26.dp))
                                         .background(MaterialTheme.colorScheme.surfaceContainer)
                                 ) {
                                     AnimatedContent(
@@ -1499,7 +1692,7 @@ fun FullPlayerSheet(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         // Real-time Synced Lyric Preview Bar
                         LiveLyricTickerBar(
@@ -1508,7 +1701,7 @@ fun FullPlayerSheet(
                             onClick = { showLyricsMode = true }
                         )
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1528,10 +1721,10 @@ fun FullPlayerSheet(
                                         text = current.title,
                                         style = MaterialTheme.typography.headlineSmall,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     Text(
                                         text = "${current.artist} · ${current.album}",
                                         style = MaterialTheme.typography.bodyMedium,
@@ -1563,10 +1756,11 @@ fun FullPlayerSheet(
                                 )
                             }
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
+                    }
+                }
                 }
 
                 val duration = playbackState.durationMs.coerceAtLeast(1000L)
@@ -1710,14 +1904,16 @@ fun FullPlayerSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Modern Glassmorphic Studio Action Dock (Watch/Lyrics · EQ · Queue · Speed · Timer · Playlist)
+                // Pull-up Glassmorphic Studio Action Dock (drag up from bottom to show full options, drag down for half)
                 ModernPlayerActionDock(
                     track = track,
                     playbackState = playbackState,
                     sleepTimerState = sleepTimerState,
                     showLyricsMode = showLyricsMode,
+                    isExpanded = isDockExpanded,
+                    onExpandChange = { isDockExpanded = it },
                     onWatchClick = {
                         val ytUrl = "https://www.youtube.com/watch?v=${track.youtubeVideoId}"
                         runCatching {
@@ -1744,6 +1940,8 @@ private fun ModernPlayerActionDock(
     playbackState: PlaybackUiState,
     sleepTimerState: SleepTimerState,
     showLyricsMode: Boolean,
+    isExpanded: Boolean,
+    onExpandChange: (Boolean) -> Unit,
     onWatchClick: () -> Unit,
     onToggleLyrics: () -> Unit,
     onOpenEqualizer: () -> Unit,
@@ -1762,10 +1960,16 @@ private fun ModernPlayerActionDock(
         sleepTimerState.isActive -> formatSleepRemaining(sleepTimerState.remainingMs)
         else -> "Timer"
     }
+    val hasSecondaryActive = !isExpanded && (playbackState.playbackSpeed != 1.0f || sleepTimerState.isActive)
+    val dockScope = rememberCoroutineScope()
+    val dragOffsetY = remember { Animatable(0f) }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                translationY = dragOffsetY.value
+            }
             .clip(RoundedCornerShape(22.dp))
             .background(
                 Brush.verticalGradient(
@@ -1785,9 +1989,78 @@ private fun ModernPlayerActionDock(
                 ),
                 shape = RoundedCornerShape(22.dp)
             )
-            .padding(8.dp)
+            .pointerInput(isExpanded) {
+                var cumulativeDrag = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { cumulativeDrag = 0f },
+                    onDragEnd = {
+                        dockScope.launch {
+                            when {
+                                cumulativeDrag < -24f && !isExpanded -> onExpandChange(true)
+                                cumulativeDrag > 24f && isExpanded -> onExpandChange(false)
+                            }
+                            dragOffsetY.animateTo(
+                                0f,
+                                spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        dockScope.launch { dragOffsetY.animateTo(0f, spring()) }
+                    },
+                    onVerticalDrag = { _, dragAmount ->
+                        cumulativeDrag += dragAmount
+                        dockScope.launch {
+                            dragOffsetY.snapTo((dragOffsetY.value + dragAmount * 0.35f).coerceIn(-20f, 20f))
+                        }
+                    }
+                )
+            }
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .testTag("full_player_pull_dock")
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Minimal pull handle pill on top (pull up/down on dock to show/hide full options)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onExpandChange(!isExpanded) }
+                    .padding(vertical = 3.dp)
+                    .testTag("full_player_dock_handle")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (hasSecondaryActive || isExpanded) {
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        MaterialTheme.colorScheme.primary,
+                                        MaterialTheme.colorScheme.secondary
+                                    )
+                                )
+                            } else {
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+                                    )
+                                )
+                            }
+                        )
+                )
+            }
+
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -1835,40 +2108,53 @@ private fun ModernPlayerActionDock(
                 )
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = expandVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) + fadeIn(tween(200)),
+                exit = shrinkVertically(
+                    animationSpec = tween(180)
+                ) + fadeOut(tween(140))
             ) {
-                ModernDockActionTile(
-                    icon = Icons.Rounded.Speed,
-                    label = "${playbackState.playbackSpeed}x",
-                    isActive = playbackState.playbackSpeed != 1.0f,
-                    accent = MaterialTheme.colorScheme.secondary,
-                    onClick = onCyclePlaybackSpeed,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("full_player_speed_button")
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ModernDockActionTile(
+                        icon = Icons.Rounded.Speed,
+                        label = "${playbackState.playbackSpeed}x",
+                        isActive = playbackState.playbackSpeed != 1.0f,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        onClick = onCyclePlaybackSpeed,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("full_player_speed_button")
+                    )
 
-                ModernDockActionTile(
-                    icon = Icons.Rounded.Bedtime,
-                    label = timerLabel,
-                    isActive = sleepTimerState.isActive,
-                    accent = MaterialTheme.colorScheme.tertiary,
-                    onClick = onOpenSleepTimer,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("full_player_sleep_timer_button")
-                )
+                    ModernDockActionTile(
+                        icon = Icons.Rounded.Bedtime,
+                        label = timerLabel,
+                        isActive = sleepTimerState.isActive,
+                        accent = MaterialTheme.colorScheme.tertiary,
+                        onClick = onOpenSleepTimer,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("full_player_sleep_timer_button")
+                    )
 
-                ModernDockActionTile(
-                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                    label = "Playlist",
-                    isActive = false,
-                    accent = MaterialTheme.colorScheme.primary,
-                    onClick = onAddToPlaylistClick,
-                    modifier = Modifier.weight(1f)
-                )
+                    ModernDockActionTile(
+                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        label = "Playlist",
+                        isActive = false,
+                        accent = MaterialTheme.colorScheme.primary,
+                        onClick = onAddToPlaylistClick,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
