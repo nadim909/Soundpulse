@@ -1298,11 +1298,11 @@ fun FullPlayerSheet(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(132.dp)
+                                .height(108.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color.Black)
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                     } else {
                         // Compact Header for Local/Offline Lyrics View (swipe left/right to change song)
                         Row(
@@ -1379,7 +1379,7 @@ fun FullPlayerSheet(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
 
                     SyncedLyricsPanel(
@@ -1396,7 +1396,7 @@ fun FullPlayerSheet(
                             .fillMaxWidth()
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     }
                 } else {
                     BoxWithConstraints(

@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -59,7 +61,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import com.example.model.LrcParser
 import com.example.model.LyricsCandidate
 import com.example.model.LyricsUiState
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun LiveLyricTickerBar(
@@ -438,17 +444,85 @@ fun SyncedLyricsPanel(
                     offsetMs = result.offsetMs
                 )
                 val listState = rememberLazyListState()
+                val density = LocalDensity.current
+                val itemSpacingDp = 6.dp
+                val itemSpacingPx = with(density) { itemSpacingDp.toPx().roundToInt() }
 
-                LaunchedEffect(activeIndex, result.trackId, result.offsetMs, autoAlignNonce) {
-                    if (activeIndex >= 0 && lines.isNotEmpty()) {
-                        val visibleCount = listState.layoutInfo.visibleItemsInfo.size
-                        val leadOffset = when {
-                            visibleCount <= 2 -> 0
-                            visibleCount <= 4 -> 1
-                            else -> 2
+                fun computeCenteredScroll(
+                    targetIdx: Int,
+                    itemSizePx: Int,
+                    info: LazyListLayoutInfo
+                ): Pair<Int, Int> {
+                    val viewportHeight = info.viewportSize.height
+                    if (viewportHeight <= 0) return targetIdx to 0
+                    val desiredTop = ((viewportHeight - itemSizePx) / 2).coerceAtLeast(0)
+                    if (info.beforeContentPadding >= desiredTop) {
+                        return targetIdx to (info.beforeContentPadding - desiredTop).coerceAtLeast(0)
+                    }
+                    var remainingAbove = desiredTop - info.beforeContentPadding
+                    val visibleMap = info.visibleItemsInfo.associate { it.index to it.size }
+                    val avgSize = info.visibleItemsInfo
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { items -> items.sumOf { it.size } / items.size }
+                        ?: itemSizePx
+                    var cursor = targetIdx - 1
+                    while (cursor >= 0) {
+                        val prevSpan = (visibleMap[cursor] ?: avgSize) + itemSpacingPx
+                        if (remainingAbove <= prevSpan) {
+                            return cursor to (prevSpan - remainingAbove).coerceAtLeast(0)
                         }
-                        val target = (activeIndex - leadOffset).coerceIn(0, lines.lastIndex)
-                        listState.animateScrollToItem(index = target, scrollOffset = 0)
+                        remainingAbove -= prevSpan
+                        cursor--
+                    }
+                    return 0 to 0
+                }
+
+                LaunchedEffect(result.trackId) {
+                    if (activeIndex < 0 && lines.isNotEmpty()) {
+                        listState.scrollToItem(0)
+                    }
+                }
+
+                LaunchedEffect(
+                    activeIndex,
+                    result.trackId,
+                    result.offsetMs,
+                    autoAlignNonce,
+                    listState.layoutInfo.viewportSize.height
+                ) {
+                    if (activeIndex in lines.indices) {
+                        val info = listState.layoutInfo
+                        val viewportHeight = info.viewportSize.height
+                        if (viewportHeight > 0) {
+                            val avgSize = info.visibleItemsInfo
+                                .takeIf { it.isNotEmpty() }
+                                ?.let { items -> items.sumOf { it.size } / items.size }
+                                ?: (viewportHeight / 3).coerceAtLeast(1)
+                            val estimatedSize = info.visibleItemsInfo
+                                .firstOrNull { it.index == activeIndex }
+                                ?.size
+                                ?: avgSize
+                            val (targetIndex, targetOffset) = computeCenteredScroll(
+                                targetIdx = activeIndex,
+                                itemSizePx = estimatedSize,
+                                info = info
+                            )
+                            listState.animateScrollToItem(index = targetIndex, scrollOffset = targetOffset)
+
+                            // Re-center once actual wrapped height is measured if the line was off-screen
+                            val updatedInfo = listState.layoutInfo
+                            val actualItem = updatedInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
+                            if (actualItem != null && abs(actualItem.size - estimatedSize) > 6) {
+                                val (refinedIndex, refinedOffset) = computeCenteredScroll(
+                                    targetIdx = activeIndex,
+                                    itemSizePx = actualItem.size,
+                                    info = updatedInfo
+                                )
+                                listState.animateScrollToItem(index = refinedIndex, scrollOffset = refinedOffset)
+                            }
+                        } else {
+                            listState.scrollToItem(index = activeIndex)
+                        }
                     }
                 }
 
@@ -456,7 +530,7 @@ fun SyncedLyricsPanel(
                 if (result.candidates.size > 1) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp),
+                        contentPadding = PaddingValues(vertical = 0.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         items(result.candidates, key = { it.id }) { candidate ->
@@ -486,9 +560,7 @@ fun SyncedLyricsPanel(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -539,90 +611,94 @@ fun SyncedLyricsPanel(
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 22.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("synced_lyrics_list")
-                    ) {
-                        itemsIndexed(lines, key = { idx, line -> "${idx}_${line.timestampMs}" }) { index, line ->
-                            val isActive = index == activeIndex
-                            val isPast = activeIndex >= 0 && index < activeIndex
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val verticalPadDp = (maxHeight * 0.24f).coerceIn(14.dp, 64.dp)
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = verticalPadDp),
+                            verticalArrangement = Arrangement.spacedBy(itemSpacingDp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("synced_lyrics_list")
+                        ) {
+                            itemsIndexed(lines, key = { idx, line -> "${idx}_${line.timestampMs}" }) { index, line ->
+                                val isActive = index == activeIndex
+                                val isPast = activeIndex >= 0 && index < activeIndex
 
-                            val textColor by animateColorAsState(
-                                targetValue = when {
-                                    isActive -> MaterialTheme.colorScheme.onSurface
-                                    isPast -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
-                                },
-                                animationSpec = tween(220),
-                                label = "lyricColor"
-                            )
-                            val scale by animateFloatAsState(
-                                targetValue = if (isActive) 1.03f else 1.0f,
-                                animationSpec = tween(220),
-                                label = "lyricScale"
-                            )
+                                val textColor by animateColorAsState(
+                                    targetValue = when {
+                                        isActive -> MaterialTheme.colorScheme.onSurface
+                                        isPast -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                                    },
+                                    animationSpec = tween(220),
+                                    label = "lyricColor"
+                                )
+                                val scale by animateFloatAsState(
+                                    targetValue = if (isActive) 1.02f else 1.0f,
+                                    animationSpec = tween(220),
+                                    label = "lyricScale"
+                                )
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .then(
-                                        if (isActive) {
-                                            Modifier
-                                                .background(
-                                                    Brush.horizontalGradient(
-                                                        listOf(
-                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
-                                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .then(
+                                            if (isActive) {
+                                                Modifier
+                                                    .background(
+                                                        Brush.horizontalGradient(
+                                                            listOf(
+                                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                                                            )
                                                         )
                                                     )
-                                                )
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                                                    shape = RoundedCornerShape(14.dp)
-                                                )
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
-                                    .clickable {
-                                        val seekTarget = (line.timestampMs - result.offsetMs).coerceAtLeast(0L)
-                                        onSeekToTimestamp(seekTarget)
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = formatMillis(line.timestampMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.width(42.dp)
-                                    )
-                                    Text(
-                                        text = line.text,
-                                        style = if (isActive) {
-                                            MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                        } else {
-                                            MaterialTheme.typography.bodyLarge
-                                        },
-                                        color = textColor,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .graphicsLayer {
-                                                scaleX = scale
-                                                scaleY = scale
+                                                    .border(
+                                                        width = 1.dp,
+                                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                                        shape = RoundedCornerShape(14.dp)
+                                                    )
+                                            } else {
+                                                Modifier
                                             }
-                                    )
+                                        )
+                                        .clickable {
+                                            val seekTarget = (line.timestampMs - result.offsetMs).coerceAtLeast(0L)
+                                            onSeekToTimestamp(seekTarget)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = formatMillis(line.timestampMs),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.width(44.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = line.text,
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal
+                                            ),
+                                            color = textColor,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 6.dp)
+                                                .graphicsLayer {
+                                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                                    scaleX = scale
+                                                    scaleY = scale
+                                                }
+                                        )
+                                    }
                                 }
                             }
                         }
