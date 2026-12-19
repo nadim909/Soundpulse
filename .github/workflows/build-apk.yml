@@ -16,10 +16,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
           cache: 'gradle'
 
@@ -71,15 +71,37 @@ jobs:
         env:
           GS_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$GS_JSON" ] && [ ! -s app/google-services.json ]; then
+          APP_ID=$(grep -oE 'applicationId\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)"/\1/')
+          echo "Detected applicationId: ${APP_ID:-unknown}"
+          HAS_MATCH=0
+          if [ -s app/google-services.json ] && [ -n "$APP_ID" ] && grep -q "\"package_name\"[[:space:]]*:[[:space:]]*\"$APP_ID\"" app/google-services.json; then
+            HAS_MATCH=1
+          fi
+          if [ "$HAS_MATCH" -eq 0 ] && [ -n "$GS_JSON" ]; then
+            TMP_GS=$(mktemp)
             if printf '%s' "$GS_JSON" | grep -q '"project_info"'; then
-              printf '%s\n' "$GS_JSON" > app/google-services.json
+              printf '%s\n' "$GS_JSON" > "$TMP_GS"
             else
-              printf '%s' "$GS_JSON" | tr -d '\r\n ' | base64 -d > app/google-services.json || rm -f app/google-services.json
+              printf '%s' "$GS_JSON" | tr -d '\r\n ' | base64 -d > "$TMP_GS" || rm -f "$TMP_GS"
+            fi
+            if [ -s "$TMP_GS" ]; then
+              if [ -n "$APP_ID" ] && grep -q "\"package_name\"[[:space:]]*:[[:space:]]*\"$APP_ID\"" "$TMP_GS"; then
+                mv "$TMP_GS" app/google-services.json
+                HAS_MATCH=1
+              elif [ ! -s app/google-services.json ]; then
+                mv "$TMP_GS" app/google-services.json
+              else
+                rm -f "$TMP_GS"
+              fi
             fi
           fi
-          if [ -s app/google-services.json ]; then
-            echo "Firebase config: app/google-services.json active" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$HAS_MATCH" -eq 1 ]; then
+            echo "Firebase config: app/google-services.json matches $APP_ID" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ -s app/google-services.json ]; then
+            FOUND_PKGS=$(grep -oE '"package_name"[[:space:]]*:[[:space:]]*"[^"]+"' app/google-services.json | sort -u | tr '\n' ' ')
+            echo "::error::app/google-services.json is missing package_name '$APP_ID' (found: $FOUND_PKGS). Push the updated app/google-services.json or update the GOOGLE_SERVICES_JSON GitHub Secret."
+            echo "Firebase config: MISMATCH for $APP_ID (found: $FOUND_PKGS)" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           else
             echo "Firebase config: MISSING (Add GOOGLE_SERVICES_JSON & DEBUG_KEYSTORE_BASE64 in GitHub Secrets)" >> "$GITHUB_STEP_SUMMARY"
           fi
