@@ -1,6 +1,7 @@
 package com.example.media
 
 import android.content.Context
+import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
 import android.util.Log
@@ -23,6 +24,39 @@ class MicAudioRecorder(context: Context) {
         stopRequested.set(true)
     }
 
+    private fun createConfiguredRecorder(audioSource: Int, file: File): MediaRecorder {
+        val mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(appContext)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+        mediaRecorder.apply {
+            setAudioSource(audioSource)
+            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            setAudioChannels(1)
+            setAudioSamplingRate(44100)
+            setAudioEncodingBitRate(96000)
+            setOutputFile(file.absolutePath)
+            prepare()
+            start()
+        }
+        return mediaRecorder
+    }
+
+    private fun preferredAudioSources(): List<Int> {
+        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val supportsUnprocessed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+            audioManager?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+        return buildList {
+            if (supportsUnprocessed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                add(MediaRecorder.AudioSource.UNPROCESSED)
+            }
+            add(MediaRecorder.AudioSource.MIC)
+        }
+    }
+
     suspend fun recordSample(
         durationMs: Long = DEFAULT_DURATION_MS,
         onProgress: (elapsedSec: Int, totalSec: Int, amplitude: Float) -> Unit
@@ -32,25 +66,23 @@ class MicAudioRecorder(context: Context) {
         outputFile = tempFile
         val totalSec = ((durationMs + 999L) / 1000L).toInt().coerceAtLeast(1)
 
-        val mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(appContext)
-        } else {
-            @Suppress("DEPRECATION")
-            MediaRecorder()
+        var activeRecorder: MediaRecorder? = null
+        var lastInitError: Exception? = null
+        for (source in preferredAudioSources()) {
+            try {
+                if (tempFile.exists()) tempFile.delete()
+                activeRecorder = createConfiguredRecorder(source, tempFile)
+                break
+            } catch (e: Exception) {
+                lastInitError = e
+                Log.w(TAG, "AudioSource $source failed; trying fallback", e)
+            }
         }
+        val mediaRecorder = activeRecorder
+            ?: throw (lastInitError ?: IllegalStateException("Microphone is unavailable."))
         recorder = mediaRecorder
 
         try {
-            mediaRecorder.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(44100)
-                setAudioEncodingBitRate(96000)
-                setOutputFile(tempFile.absolutePath)
-                prepare()
-                start()
-            }
 
             val startTime = System.currentTimeMillis()
             while (true) {
@@ -118,7 +150,7 @@ class MicAudioRecorder(context: Context) {
 
     companion object {
         private const val TAG = "MicAudioRecorder"
-        const val DEFAULT_DURATION_MS = 7_000L
-        private const val MIN_EARLY_STOP_MS = 2_500L
+        const val DEFAULT_DURATION_MS = 10_000L
+        private const val MIN_EARLY_STOP_MS = 3_000L
     }
 }

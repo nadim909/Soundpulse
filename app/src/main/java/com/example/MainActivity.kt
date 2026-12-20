@@ -128,6 +128,8 @@ import com.example.firebase.signOut
 import com.example.media.AudioOutputManager
 import com.example.media.FloatingLyricsBridge
 import com.example.media.FloatingLyricsService
+import com.example.media.GoogleSongSearchHelper
+import com.example.media.GoogleSongSearchLaunchResult
 import com.example.media.PlaybackController
 import com.example.media.YouTubeEmbeddedPlayerHolder
 import com.example.model.AppReleaseInfo
@@ -512,11 +514,30 @@ private fun SoundPulseApp(
     }
 
     val openSongRecognizer: () -> Unit = {
+        showSongRecognizerSheet = true
+    }
+
+    val startInAppMicRecognition: () -> Unit = {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            showSongRecognizerSheet = true
             viewModel.startSongRecognition()
         } else {
             recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val launchGoogleSongSearch: () -> Unit = {
+        viewModel.pausePlaybackIfPlaying()
+        viewModel.cancelSongRecognition()
+        showSongRecognizerSheet = false
+        when (val result = GoogleSongSearchHelper.launchGoogleSongSearch(context)) {
+            GoogleSongSearchLaunchResult.LaunchedSongSearch -> Unit
+            GoogleSongSearchLaunchResult.LaunchedVoiceFallback -> {
+                viewModel.showMessage("Tap the song icon or say \"What's this song?\"")
+            }
+            is GoogleSongSearchLaunchResult.Unavailable -> {
+                viewModel.showMessage(result.reason)
+                showSongRecognizerSheet = true
+            }
         }
     }
 
@@ -1285,8 +1306,15 @@ private fun SoundPulseApp(
         if (showSongRecognizerSheet) {
             SongRecognizerSheet(
                 state = songRecognitionState,
-                onStartListening = viewModel::startSongRecognition,
+                onLaunchGoogleSongSearch = launchGoogleSongSearch,
+                onLaunchGoogleVoiceSearch = {
+                    showSongRecognizerSheet = false
+                    viewModel.cancelSongRecognition()
+                    launchGoogleVoiceSearch()
+                },
+                onStartListening = startInAppMicRecognition,
                 onStopAndIdentifyNow = viewModel::stopRecordingAndIdentifyNow,
+                onLookupByText = viewModel::lookupSongAndLyricsByText,
                 onSearchAndPlay = { match ->
                     showSongRecognizerSheet = false
                     viewModel.cancelSongRecognition()

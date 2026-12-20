@@ -619,6 +619,7 @@ class MusicViewModel(
                 val wasPlaying = playbackState.value.playing
                 if (wasPlaying) {
                     togglePlayPause()
+                    kotlinx.coroutines.delay(250L)
                 }
                 val audioBytes = micAudioRecorder.recordSample(
                     durationMs = MicAudioRecorder.DEFAULT_DURATION_MS
@@ -636,13 +637,13 @@ class MusicViewModel(
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 Log.e(TAG, "Song recognition timed out", e)
                 _songRecognitionState.value = SongRecognitionUiState.Error(
-                    "Recognition timed out. Please try again."
+                    "Recognition timed out. Try Google Song Search for instant matching."
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: NoSuchElementException) {
                 _songRecognitionState.value = SongRecognitionUiState.Error(
-                    e.message ?: "Could not identify the song. Hold your phone closer to the music."
+                    e.message ?: "Could not identify the song. Try Google Song Search or hold closer to the music."
                 )
             } catch (e: Exception) {
                 Log.e(TAG, "Song recognition failed", e)
@@ -650,6 +651,31 @@ class MusicViewModel(
                     e.localizedMessage ?: "Unable to identify song right now."
                 )
             }
+        }
+    }
+
+    fun lookupSongAndLyricsByText(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return
+        recognitionJob?.cancel()
+        recognitionJob = viewModelScope.launch {
+            _songRecognitionState.value = SongRecognitionUiState.Identifying
+            try {
+                val match = songRecognitionRepo.lookupLyricsByQuery(trimmed)
+                _songRecognitionState.value = SongRecognitionUiState.Found(match)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _songRecognitionState.value = SongRecognitionUiState.Error(
+                    e.message ?: "Could not find lyrics for \"$trimmed\"."
+                )
+            }
+        }
+    }
+
+    fun pausePlaybackIfPlaying() {
+        if (playbackState.value.playing) {
+            togglePlayPause()
         }
     }
 
@@ -666,7 +692,11 @@ class MusicViewModel(
 
     fun searchAndPlayRecognizedSong(match: RecognizedSongMatch) {
         val query = listOf(match.title, match.artist)
-            .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
+            .filter {
+                it.isNotBlank() &&
+                    !it.equals("Unknown Artist", ignoreCase = true) &&
+                    !it.equals("Search Result", ignoreCase = true)
+            }
             .joinToString(" ")
         if (query.isNotBlank()) {
             playFromVoiceQuery(query)

@@ -62,7 +62,7 @@ class SongRecognitionRepository(
     private fun buildConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = recognitionSchema
-        maxOutputTokens = 2048
+        maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -225,5 +225,34 @@ class SongRecognitionRepository(
                 ?.let { return it }
         }
         return null
+    }
+
+    suspend fun lookupLyricsByQuery(rawQuery: String): RecognizedSongMatch {
+        val query = rawQuery.trim()
+        if (query.isBlank()) {
+            throw NoSuchElementException("Enter a song title or lyric phrase first.")
+        }
+        val syntheticTrack = Track(
+            id = "lookup_${query.hashCode()}",
+            title = query,
+            artist = "",
+            album = "",
+            genre = "",
+            mood = "",
+            durationSec = 210,
+            streamUrl = "",
+            coverKey = ""
+        )
+        val lyricsResult = lyricsRepo.identifyAndSearchLyrics(syntheticTrack, query).getOrNull()
+        val resolvedTitle = lyricsResult?.identifiedTitle?.takeIf { it.isNotBlank() } ?: query
+        val resolvedArtist = lyricsResult?.identifiedArtist?.takeIf { it.isNotBlank() } ?: "Search Result"
+        return RecognizedSongMatch(
+            title = resolvedTitle,
+            artist = resolvedArtist,
+            album = lyricsResult?.identifiedAlbum,
+            lyricSnippet = if (lyricsResult != null) "" else query,
+            confidence = if (lyricsResult != null) "high" else "medium",
+            lyrics = lyricsResult
+        )
     }
 }

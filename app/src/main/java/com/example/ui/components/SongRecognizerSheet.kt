@@ -30,6 +30,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
@@ -49,12 +52,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,12 +82,16 @@ import com.example.model.SongRecognitionUiState
 @Composable
 fun SongRecognizerSheet(
     state: SongRecognitionUiState,
+    onLaunchGoogleSongSearch: () -> Unit,
+    onLaunchGoogleVoiceSearch: () -> Unit,
     onStartListening: () -> Unit,
     onStopAndIdentifyNow: () -> Unit,
+    onLookupByText: (String) -> Unit,
     onSearchAndPlay: (RecognizedSongMatch) -> Unit,
     onFloatLyrics: (RecognizedSongMatch) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var quickQuery by remember { mutableStateOf("") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -139,16 +151,96 @@ fun SongRecognizerSheet(
             ) { current ->
                 when (current) {
                     SongRecognitionUiState.Idle -> {
-                        RecognizerRadarView(
-                            title = "Tap to listen",
-                            subtitle = "Hold your phone near the song to identify it and load lyrics instantly.",
-                            amplitude = 0.08f,
-                            isListening = false,
-                            isIdentifying = false,
-                            primaryActionLabel = "Listen Now",
-                            onOrbClick = onStartListening,
-                            onPrimaryAction = onStartListening
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            RecognizerRadarView(
+                                title = "Google Song Search",
+                                subtitle = "Identify playing music, sing, or hum a melody with Google.",
+                                amplitude = 0.08f,
+                                isListening = false,
+                                isIdentifying = false,
+                                primaryActionLabel = "Identify with Google",
+                                primaryIcon = Icons.Rounded.GraphicEq,
+                                onOrbClick = onLaunchGoogleSongSearch,
+                                onPrimaryAction = onLaunchGoogleSongSearch
+                            )
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onStartListening,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("shazam_in_app_mic_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mic,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("In-App Mic", maxLines = 1, softWrap = false)
+                                }
+                                FilledTonalButton(
+                                    onClick = onLaunchGoogleVoiceSearch,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("shazam_google_voice_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.RecordVoiceOver,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Voice Lyrics", maxLines = 1, softWrap = false)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            OutlinedTextField(
+                                value = quickQuery,
+                                onValueChange = { quickQuery = it },
+                                singleLine = true,
+                                placeholder = { Text("Type or paste song title / lyric") },
+                                shape = RoundedCornerShape(16.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        val q = quickQuery.trim()
+                                        if (q.isNotBlank()) onLookupByText(q)
+                                    }
+                                ),
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = {
+                                            val q = quickQuery.trim()
+                                            if (q.isNotBlank()) onLookupByText(q)
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("shazam_text_lookup_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = "Search lyrics"
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("shazam_text_lookup_input")
+                            )
+                        }
                     }
 
                     is SongRecognitionUiState.Listening -> {
@@ -219,13 +311,27 @@ fun SongRecognizerSheet(
                             )
                             Spacer(modifier = Modifier.height(20.dp))
                             Button(
+                                onClick = onLaunchGoogleSongSearch,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("shazam_error_google_button")
+                            ) {
+                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Try Google Song Search")
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            FilledTonalButton(
                                 onClick = onStartListening,
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.testTag("shazam_retry_button")
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("shazam_retry_button")
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Listen Again")
+                                Text("Listen Again in App")
                             }
                         }
                     }
@@ -254,7 +360,8 @@ private fun RecognizerRadarView(
     primaryActionLabel: String,
     onOrbClick: () -> Unit,
     onPrimaryAction: () -> Unit,
-    primaryEnabled: Boolean = true
+    primaryEnabled: Boolean = true,
+    primaryIcon: androidx.compose.ui.graphics.vector.ImageVector? = null
 ) {
     val infinite = rememberInfiniteTransition(label = "shazamRadar")
     val pulse by infinite.animateFloat(
@@ -376,7 +483,7 @@ private fun RecognizerRadarView(
                 modifier = Modifier.testTag("shazam_primary_action")
             ) {
                 Icon(
-                    imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    imageVector = primaryIcon ?: if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
