@@ -9,9 +9,11 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -54,6 +56,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
@@ -63,6 +66,7 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -74,6 +78,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -114,15 +119,20 @@ import com.example.data.remote.SyncedLibraryRepository
 import androidx.credentials.CredentialManager
 import com.example.firebase.SoundPulseAnalytics
 import com.example.firebase.authStateFlow
+import com.example.firebase.configureAppCheck
 import com.example.firebase.isFirebaseInitialized
 import com.example.firebase.onGoogleSignInClicked
 import com.example.firebase.safeFirebaseAuth
 import com.example.firebase.safeFirebaseFirestore
 import com.example.firebase.signOut
 import com.example.media.AudioOutputManager
+import com.example.media.FloatingLyricsBridge
+import com.example.media.FloatingLyricsService
 import com.example.media.PlaybackController
 import com.example.media.YouTubeEmbeddedPlayerHolder
 import com.example.model.AppReleaseInfo
+import com.example.model.LrcParser
+import com.example.model.LyricsUiState
 import com.example.model.Track
 import com.example.ui.components.AddToPlaylistSheet
 import com.example.ui.components.AppUpdateDialog
@@ -134,6 +144,7 @@ import com.example.ui.components.FullPlayerSheet
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.QueueManagerSheet
 import com.example.ui.components.SleepTimerSheet
+import com.example.ui.components.SongRecognizerSheet
 import com.example.ui.components.StudioEqualizerSheet
 import com.example.ui.components.ThemeStudioSheet
 import com.example.ui.components.YouTubeSignInDialog
@@ -173,6 +184,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         volumeControlStream = AudioManager.STREAM_MUSIC
         pendingExternalIntent.value = intent
@@ -296,6 +308,12 @@ private fun SoundPulseApp(
     val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
     val onlineSearchError by viewModel.onlineSearchError.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+    val songRecognitionState by viewModel.songRecognitionState.collectAsStateWithLifecycle()
+    var showSongRecognizerSheet by remember { mutableStateOf(false) }
+    val isFloatingLyricsActive by FloatingLyricsBridge.isRunning.collectAsStateWithLifecycle()
+    var showOverlayPermissionDialog by remember { mutableStateOf(false) }
+    var pendingStartOverlayAfterPerm by remember { mutableStateOf(false) }
+    var pendingOverlayPayload by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     val appMetrics by viewModel.appMetrics.collectAsStateWithLifecycle()
     val creatorInstallRecords by viewModel.creatorInstallRecords.collectAsStateWithLifecycle()
     val installId by viewModel.installId.collectAsStateWithLifecycle()
@@ -482,6 +500,26 @@ private fun SoundPulseApp(
         viewModel.refreshAudioDevices()
     }
 
+    val recordAudioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showSongRecognizerSheet = true
+            viewModel.startSongRecognition()
+        } else {
+            viewModel.showMessage("Allow microphone access to identify playing songs")
+        }
+    }
+
+    val openSongRecognizer: () -> Unit = {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            showSongRecognizerSheet = true
+            viewModel.startSongRecognition()
+        } else {
+            recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     LaunchedEffect(Unit) {
         val toRequest = buildList {
             if (ContextCompat.checkSelfPermission(context, audioScanPerm) != PackageManager.PERMISSION_GRANTED) {
@@ -570,10 +608,14 @@ private fun SoundPulseApp(
     }
 
     BackHandler(
-        enabled = showFullPlayer || showAudioOutputSheet || showEqualizerSheet || showThemeStudioSheet ||
+        enabled = showSongRecognizerSheet || showFullPlayer || showAudioOutputSheet || showEqualizerSheet || showThemeStudioSheet ||
             showSleepTimerSheet || showQueueSheet || showCreatorProofSheet || trackForPlaylistSheet != null
     ) {
         when {
+            showSongRecognizerSheet -> {
+                showSongRecognizerSheet = false
+                viewModel.cancelSongRecognition()
+            }
             showSleepTimerSheet -> showSleepTimerSheet = false
             showQueueSheet -> showQueueSheet = false
             showEqualizerSheet -> showEqualizerSheet = false
@@ -694,6 +736,108 @@ private fun SoundPulseApp(
     ) {
         val (glowStart, glowEnd) = LocalPulseGlowColors.current
         val glowEnabled = LocalPlayerGlowEnabled.current
+        val floatingAccentArgb = MaterialTheme.colorScheme.primary.toArgb()
+
+        val resolveFloatingLines: () -> Pair<String, String> = {
+            val activeTrack = playbackState.currentTrack
+            val loaded = (lyricsState as? LyricsUiState.Loaded)?.result
+            if (loaded != null && loaded.lines.isNotEmpty()) {
+                val idx = LrcParser.activeLineIndex(
+                    lines = loaded.lines,
+                    positionMs = playbackState.positionMs,
+                    offsetMs = loaded.offsetMs
+                )
+                val safeIdx = if (idx >= 0) idx else 0
+                val primaryText = loaded.lines.getOrNull(safeIdx)?.text
+                    ?: activeTrack?.title
+                    ?: "SoundPulse"
+                primaryText to ""
+            } else {
+                val title = activeTrack?.title ?: "SoundPulse"
+                val artist = activeTrack?.artist.orEmpty()
+                title to artist
+            }
+        }
+
+        val toggleFloatingLyrics: () -> Unit = {
+            if (isFloatingLyricsActive) {
+                FloatingLyricsService.stop(context)
+                viewModel.showMessage("Floating lyrics turned off")
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+                showOverlayPermissionDialog = true
+            } else {
+                val (primaryText, secondaryText) = resolveFloatingLines()
+                FloatingLyricsService.start(
+                    context = context,
+                    title = playbackState.currentTrack?.title ?: "SoundPulse",
+                    primaryLine = primaryText,
+                    secondaryLine = secondaryText,
+                    isPlaying = playbackState.playing,
+                    accentColorArgb = floatingAccentArgb
+                )
+                viewModel.showMessage("Floating lyrics active")
+            }
+        }
+
+        val overlayLifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(overlayLifecycleOwner, pendingStartOverlayAfterPerm) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME && pendingStartOverlayAfterPerm) {
+                    pendingStartOverlayAfterPerm = false
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)) {
+                        val customPayload = pendingOverlayPayload
+                        pendingOverlayPayload = null
+                        if (customPayload != null) {
+                            FloatingLyricsService.start(
+                                context = context,
+                                title = customPayload.first,
+                                primaryLine = customPayload.second,
+                                secondaryLine = customPayload.third,
+                                isPlaying = playbackState.playing,
+                                accentColorArgb = floatingAccentArgb
+                            )
+                        } else {
+                            val (primaryText, secondaryText) = resolveFloatingLines()
+                            FloatingLyricsService.start(
+                                context = context,
+                                title = playbackState.currentTrack?.title ?: "SoundPulse",
+                                primaryLine = primaryText,
+                                secondaryLine = secondaryText,
+                                isPlaying = playbackState.playing,
+                                accentColorArgb = floatingAccentArgb
+                            )
+                        }
+                        viewModel.showMessage("Floating lyrics active")
+                    } else {
+                        pendingOverlayPayload = null
+                    }
+                }
+            }
+            overlayLifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { overlayLifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+
+        LaunchedEffect(
+            isFloatingLyricsActive,
+            playbackState.currentTrack?.id,
+            playbackState.playing,
+            playbackState.positionMs / 400L,
+            lyricsState,
+            floatingAccentArgb
+        ) {
+            if (isFloatingLyricsActive) {
+                val (primaryText, secondaryText) = resolveFloatingLines()
+                FloatingLyricsService.update(
+                    context = context,
+                    title = playbackState.currentTrack?.title ?: "SoundPulse",
+                    primaryLine = primaryText,
+                    secondaryLine = secondaryText,
+                    isPlaying = playbackState.playing,
+                    accentColorArgb = floatingAccentArgb
+                )
+            }
+        }
+
         val bgGlowFactor by animateFloatAsState(
             targetValue = if (glowEnabled) 1f else 0.35f,
             animationSpec = tween(420),
@@ -907,6 +1051,7 @@ private fun SoundPulseApp(
                                     onSkipNext = viewModel::skipNext,
                                     onOpenThemeStudio = { showThemeStudioSheet = true },
                                     onOpenSettings = openSettings,
+                                    onOpenSongRecognizer = openSongRecognizer,
                                     onPlayTrack = viewModel::playTrack,
                                     onToggleLike = viewModel::toggleLike,
                                     onAddToPlaylistClick = { trackForPlaylistSheet = it },
@@ -1094,6 +1239,9 @@ private fun SoundPulseApp(
                     playbackState = playbackState,
                     audioOutputState = audioOutputState,
                     lyricsState = lyricsState,
+                    isFloatingLyricsActive = isFloatingLyricsActive,
+                    onToggleFloatingLyrics = toggleFloatingLyrics,
+                    onOpenSongRecognizer = openSongRecognizer,
                     sleepTimerState = sleepTimerState,
                     youTubePlayerHolder = youTubePlayerHolder,
                     isVisible = showFullPlayer,
@@ -1132,6 +1280,45 @@ private fun SoundPulseApp(
                     }
                 )
             }
+        }
+
+        if (showSongRecognizerSheet) {
+            SongRecognizerSheet(
+                state = songRecognitionState,
+                onStartListening = viewModel::startSongRecognition,
+                onStopAndIdentifyNow = viewModel::stopRecordingAndIdentifyNow,
+                onSearchAndPlay = { match ->
+                    showSongRecognizerSheet = false
+                    viewModel.cancelSongRecognition()
+                    viewModel.searchAndPlayRecognizedSong(match)
+                },
+                onFloatLyrics = { match ->
+                    val primaryLine = match.lyrics?.lines?.firstOrNull()?.text ?: match.title
+                    val secondaryLine = match.artist
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+                        pendingOverlayPayload = Triple(match.title, primaryLine, secondaryLine)
+                        showSongRecognizerSheet = false
+                        viewModel.cancelSongRecognition()
+                        showOverlayPermissionDialog = true
+                    } else {
+                        FloatingLyricsService.start(
+                            context = context,
+                            title = match.title,
+                            primaryLine = primaryLine,
+                            secondaryLine = secondaryLine,
+                            isPlaying = true,
+                            accentColorArgb = floatingAccentArgb
+                        )
+                        showSongRecognizerSheet = false
+                        viewModel.cancelSongRecognition()
+                        viewModel.showMessage("Floating lyrics active")
+                    }
+                },
+                onDismiss = {
+                    showSongRecognizerSheet = false
+                    viewModel.cancelSongRecognition()
+                }
+            )
         }
 
         if (showSleepTimerSheet) {
@@ -1302,6 +1489,41 @@ private fun SoundPulseApp(
                     trackPendingDeleteConfirm = null
                 },
                 onDismiss = { trackPendingDeleteConfirm = null }
+            )
+        }
+
+        if (showOverlayPermissionDialog) {
+            AlertDialog(
+                onDismissRequest = { showOverlayPermissionDialog = false },
+                title = { Text("Enable Floating Lyrics") },
+                text = {
+                    Text("Allow SoundPulse to display over other apps so live synced lyrics can float on screen while you use other apps.")
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showOverlayPermissionDialog = false
+                            pendingStartOverlayAfterPerm = true
+                            val overlayIntent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            try {
+                                context.startActivity(overlayIntent)
+                            } catch (_: ActivityNotFoundException) {
+                                pendingStartOverlayAfterPerm = false
+                                viewModel.showMessage("Overlay settings unavailable on this device")
+                            }
+                        }
+                    ) {
+                        Text("Allow")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showOverlayPermissionDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
             )
         }
     }

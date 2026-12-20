@@ -32,8 +32,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
@@ -177,6 +179,9 @@ fun LiveLyricTickerBar(
 fun SyncedLyricsPanel(
     lyricsState: LyricsUiState,
     positionMs: Long,
+    isFloatingLyricsActive: Boolean = false,
+    onToggleFloatingLyrics: () -> Unit = {},
+    onOpenSongRecognizer: () -> Unit = {},
     onSeekToTimestamp: (Long) -> Unit,
     onIdentifySearch: (String) -> Unit,
     onSelectCandidate: (LyricsCandidate) -> Unit,
@@ -522,6 +527,84 @@ fun SyncedLyricsPanel(
                             }
                         } else {
                             listState.scrollToItem(index = activeIndex)
+                        }
+                    }
+                }
+
+                // Floating Lyrics & Mic Song Identifier controls row
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                ) {
+                    Surface(
+                        color = if (isFloatingLyricsActive) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.24f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .border(
+                                width = if (isFloatingLyricsActive) 1.dp else 0.dp,
+                                color = if (isFloatingLyricsActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(50)
+                            )
+                            .clickable(onClick = onToggleFloatingLyrics)
+                            .testTag("lyrics_floating_overlay_toggle")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "Toggle Floating Lyrics Overlay",
+                                tint = if (isFloatingLyricsActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (isFloatingLyricsActive) "Floating ON" else "Float Lyrics",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isFloatingLyricsActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenSongRecognizer)
+                            .testTag("lyrics_identify_by_mic_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = "Identify song with microphone",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Listen & Match",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }

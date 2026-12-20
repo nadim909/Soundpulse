@@ -18,9 +18,13 @@ import com.example.data.local.PhoneDeleteResult
 import com.example.data.remote.AppTelemetryRepository
 import com.example.data.remote.LyricsRepository
 import com.example.data.remote.OnlineMusicRepository
+import com.example.data.remote.SongRecognitionRepository
 import com.example.data.remote.SyncedLibraryRepository
 import com.example.media.AudioOutputManager
 import com.example.media.AudioOutputState
+import com.example.media.FloatingLyricsBridge
+import com.example.media.FloatingLyricsCommand
+import com.example.media.MicAudioRecorder
 import com.example.media.PlaybackController
 import com.example.media.PlaybackUiState
 import com.example.media.YouTubeBackgroundService
@@ -38,8 +42,10 @@ import com.example.model.LikedTrack
 import com.example.model.ListeningHistoryEntry
 import com.example.model.LyricsCandidate
 import com.example.model.LyricsUiState
+import com.example.model.RecognizedSongMatch
 import com.example.model.RepeatModeOption
 import com.example.model.SleepTimerState
+import com.example.model.SongRecognitionUiState
 import com.example.model.StreamQuality
 import com.example.model.SyncedPlaylist
 import com.example.model.Track
@@ -100,6 +106,8 @@ class MusicViewModel(
 ) : ViewModel() {
 
     private val appContext = context.applicationContext
+    private val micAudioRecorder = MicAudioRecorder(appContext)
+    private val songRecognitionRepo = SongRecognitionRepository(lyricsRepo)
     private val uid: String? = currentUserId?.takeIf { it.isNotBlank() }
 
     private var youtubeController: YouTubePlayerController? = null
@@ -341,7 +349,11 @@ class MusicViewModel(
     private val _lyricsState = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
 
+    private val _songRecognitionState = MutableStateFlow<SongRecognitionUiState>(SongRecognitionUiState.Idle)
+    val songRecognitionState: StateFlow<SongRecognitionUiState> = _songRecognitionState.asStateFlow()
+
     private var lyricsJob: Job? = null
+    private var recognitionJob: Job? = null
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -408,6 +420,15 @@ class MusicViewModel(
                         isPlaying = isPlaying
                     )
                 }
+        }
+
+        // Listen to Play/Pause commands sent from the Floating Lyrics Overlay
+        viewModelScope.launch {
+            FloatingLyricsBridge.commands.collect { cmd ->
+                when (cmd) {
+                    FloatingLyricsCommand.TogglePlayPause -> togglePlayPause()
+                }
+            }
         }
 
         // Sync audio settings from active profile into PlaybackController
@@ -582,6 +603,73 @@ class MusicViewModel(
             val updated = lyricsRepo.applyCandidateForTrack(track, candidate, currentCandidates)
             _lyricsState.value = LyricsUiState.Loaded(updated)
             _snackbarMessage.value = "Synced lyrics: ${updated.identifiedTitle}"
+        }
+    }
+
+    fun startSongRecognition() {
+        recognitionJob?.cancel()
+        recognitionJob = viewModelScope.launch {
+            _songRecognitionState.value = SongRecognitionUiState.Listening(
+                elapsedSec = 0,
+                totalSec = (MicAudioRecorder.DEFAULT_DURATION_MS / 1000L).toInt(),
+                amplitude = 0.08f
+            )
+            try {
+                // Pause current playback briefly so the mic hears the room cleanly
+                val wasPlaying = playbackState.value.playing
+                if (wasPlaying) {
+                    togglePlayPause()
+                }
+                val audioBytes = micAudioRecorder.recordSample(
+                    durationMs = MicAudioRecorder.DEFAULT_DURATION_MS
+                ) { elapsedSec, totalSec, amp ->
+                    _songRecognitionState.value = SongRecognitionUiState.Listening(
+                        elapsedSec = elapsedSec,
+                        totalSec = totalSec,
+                        amplitude = amp
+                    )
+                }
+
+                _songRecognitionState.value = SongRecognitionUiState.Identifying
+                val match = songRecognitionRepo.identifySongAndFetchLyrics(audioBytes)
+                _songRecognitionState.value = SongRecognitionUiState.Found(match)
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                Log.e(TAG, "Song recognition timed out", e)
+                _songRecognitionState.value = SongRecognitionUiState.Error(
+                    "Recognition timed out. Please try again."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: NoSuchElementException) {
+                _songRecognitionState.value = SongRecognitionUiState.Error(
+                    e.message ?: "Could not identify the song. Hold your phone closer to the music."
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Song recognition failed", e)
+                _songRecognitionState.value = SongRecognitionUiState.Error(
+                    e.localizedMessage ?: "Unable to identify song right now."
+                )
+            }
+        }
+    }
+
+    fun stopRecordingAndIdentifyNow() {
+        micAudioRecorder.requestStopEarly()
+    }
+
+    fun cancelSongRecognition() {
+        recognitionJob?.cancel()
+        recognitionJob = null
+        micAudioRecorder.releaseRecorder()
+        _songRecognitionState.value = SongRecognitionUiState.Idle
+    }
+
+    fun searchAndPlayRecognizedSong(match: RecognizedSongMatch) {
+        val query = listOf(match.title, match.artist)
+            .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
+            .joinToString(" ")
+        if (query.isNotBlank()) {
+            playFromVoiceQuery(query)
         }
     }
 
@@ -1674,6 +1762,8 @@ class MusicViewModel(
     override fun onCleared() {
         super.onCleared()
         sleepTimerJob?.cancel()
+        recognitionJob?.cancel()
+        micAudioRecorder.releaseRecorder()
         YouTubeBackgroundService.stop(appContext)
         playbackController.release()
         audioOutputManager.release()

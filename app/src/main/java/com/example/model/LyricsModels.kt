@@ -40,6 +40,27 @@ sealed interface LyricsUiState {
     ) : LyricsUiState
 }
 
+data class RecognizedSongMatch(
+    val title: String,
+    val artist: String,
+    val album: String? = null,
+    val lyricSnippet: String = "",
+    val confidence: String = "medium",
+    val lyrics: TrackLyricsResult? = null
+)
+
+sealed interface SongRecognitionUiState {
+    data object Idle : SongRecognitionUiState
+    data class Listening(
+        val elapsedSec: Int,
+        val totalSec: Int,
+        val amplitude: Float
+    ) : SongRecognitionUiState
+    data object Identifying : SongRecognitionUiState
+    data class Found(val match: RecognizedSongMatch) : SongRecognitionUiState
+    data class Error(val message: String) : SongRecognitionUiState
+}
+
 object LrcParser {
     private val TIME_TAG_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
     private val META_TAG_REGEX = Regex("""^\[(ti|ar|al|au|by|offset|length|re|ve):.*]$""", RegexOption.IGNORE_CASE)

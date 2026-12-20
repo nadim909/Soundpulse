@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
@@ -131,6 +132,7 @@ fun HomeScreen(
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onOpenThemeStudio: () -> Unit = {},
+    onOpenSongRecognizer: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
@@ -271,6 +273,19 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                        }
+
+                        IconButton(
+                            onClick = onOpenSongRecognizer,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("open_shazam_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = "Identify playing song",
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
                         }
 
                         IconButton(
