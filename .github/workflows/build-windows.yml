@@ -1,0 +1,88 @@
+name: Build SoundPulse Windows
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "windows-desktop/**"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.12"
+          cache-read-only: false
+
+      - name: Build Windows installers (EXE & MSI)
+        working-directory: windows-desktop
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: gradle packageExe packageMsi --no-daemon --stacktrace
+
+      - name: Collect installer outputs
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          $exe = Get-ChildItem -Path "windows-desktop/build/compose/binaries/main/exe" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $msi = Get-ChildItem -Path "windows-desktop/build/compose/binaries/main/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+
+          if (-not $exe -and -not $msi) {
+            throw "No .exe or .msi installers were generated."
+          }
+          if ($exe) {
+            Copy-Item $exe.FullName "dist-windows/SoundPulse-Windows-Setup.exe" -Force
+            Write-Host "Prepared dist-windows/SoundPulse-Windows-Setup.exe"
+          }
+          if ($msi) {
+            Copy-Item $msi.FullName "dist-windows/SoundPulse-Windows.msi" -Force
+            Write-Host "Prepared dist-windows/SoundPulse-Windows.msi"
+          }
+          Get-ChildItem dist-windows | Format-Table Name, Length
+
+      - name: Upload Windows installer artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: SoundPulse-Windows-Installers
+          path: dist-windows/*
+          if-no-files-found: error
+
+      - name: Publish installers to GitHub Releases
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "latest-windows"
+          $files = @(Get-ChildItem -Path "dist-windows" -File | ForEach-Object { $_.FullName })
+          $exists = $true
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) { $exists = $false }
+
+          if ($exists) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files `
+              --title "SoundPulse Windows (Latest)" `
+              --notes "Automated Windows EXE and MSI installers built from windows-desktop/ via GitHub Actions."
+          }
