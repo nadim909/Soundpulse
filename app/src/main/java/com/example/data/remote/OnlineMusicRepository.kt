@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.core.text.HtmlCompat
 import com.example.BuildConfig
 import com.example.model.Track
+import com.example.model.YouTubePlaylistSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -111,6 +112,189 @@ class OnlineMusicRepository(
                 Result.failure(e)
             }
         }
+
+    suspend fun searchYouTubePlaylists(
+        query: String,
+        limit: Int = 15
+    ): Result<List<YouTubePlaylistSummary>> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            return@withContext Result.success(emptyList())
+        }
+        val apiKey = configuredApiKey()
+            ?: return@withContext Result.failure(
+                IllegalStateException(
+                    "YouTube API key not configured. Add YOUTUBE_API_KEY in the AI Studio Secrets panel."
+                )
+            )
+        try {
+            val searchUrl = "$YOUTUBE_API_BASE/search".toHttpUrl().newBuilder()
+                .addQueryParameter("part", "snippet")
+                .addQueryParameter("type", "playlist")
+                .addQueryParameter("maxResults", limit.coerceIn(1, 25).toString())
+                .addQueryParameter("q", trimmed)
+                .addQueryParameter("key", apiKey)
+                .build()
+            val searchJson = executeGetJson(searchUrl.toString())
+            val items = searchJson.optJSONArray("items") ?: return@withContext Result.success(emptyList())
+            val basicList = buildList {
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val pid = item.optJSONObject("id")?.optString("playlistId")?.trim().orEmpty()
+                    if (pid.isEmpty()) continue
+                    val snippet = item.optJSONObject("snippet") ?: continue
+                    add(parsePlaylistSummaryFromSnippet(pid, snippet, itemCount = 0))
+                }
+            }
+            if (basicList.isEmpty()) {
+                return@withContext Result.success(emptyList())
+            }
+
+            // Enrich with accurate item counts from playlists endpoint
+            val countMap = runCatching {
+                val ids = basicList.map { it.playlistId }.distinct().joinToString(",")
+                val detailsUrl = "$YOUTUBE_API_BASE/playlists".toHttpUrl().newBuilder()
+                    .addQueryParameter("part", "contentDetails")
+                    .addQueryParameter("id", ids)
+                    .addQueryParameter("key", apiKey)
+                    .build()
+                val detailsJson = executeGetJson(detailsUrl.toString())
+                val detailItems = detailsJson.optJSONArray("items") ?: JSONArray()
+                buildMap {
+                    for (i in 0 until detailItems.length()) {
+                        val obj = detailItems.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").trim()
+                        val count = obj.optJSONObject("contentDetails")?.optInt("itemCount", 0) ?: 0
+                        if (id.isNotEmpty()) put(id, count)
+                    }
+                }
+            }.getOrDefault(emptyMap())
+
+            Result.success(
+                basicList.map { summary ->
+                    summary.copy(itemCount = countMap[summary.playlistId] ?: summary.itemCount)
+                }
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "YouTube playlist search failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchYouTubePlaylistMetadata(rawInput: String): Result<YouTubePlaylistSummary> =
+        withContext(Dispatchers.IO) {
+            val playlistId = extractYouTubePlaylistId(rawInput)
+                ?: return@withContext Result.failure(
+                    IllegalArgumentException("Please enter a valid YouTube playlist link or ID.")
+                )
+            val apiKey = configuredApiKey()
+                ?: return@withContext Result.failure(
+                    IllegalStateException(
+                        "YouTube API key not configured. Add YOUTUBE_API_KEY in the AI Studio Secrets panel."
+                    )
+                )
+            try {
+                val url = "$YOUTUBE_API_BASE/playlists".toHttpUrl().newBuilder()
+                    .addQueryParameter("part", "snippet,contentDetails")
+                    .addQueryParameter("id", playlistId)
+                    .addQueryParameter("key", apiKey)
+                    .build()
+                val json = executeGetJson(url.toString())
+                val item = json.optJSONArray("items")?.optJSONObject(0)
+                    ?: return@withContext Result.failure(
+                        NoSuchElementException("YouTube playlist not found or is private.")
+                    )
+                val snippet = item.optJSONObject("snippet")
+                    ?: return@withContext Result.failure(
+                        NoSuchElementException("Playlist details unavailable.")
+                    )
+                val itemCount = item.optJSONObject("contentDetails")?.optInt("itemCount", 0) ?: 0
+                Result.success(parsePlaylistSummaryFromSnippet(playlistId, snippet, itemCount))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed fetching YouTube playlist metadata", e)
+                Result.failure(e)
+            }
+        }
+
+    suspend fun fetchYouTubePlaylistTracks(
+        playlistId: String,
+        limit: Int = 35
+    ): Result<List<Track>> = withContext(Dispatchers.IO) {
+        val cleanId = extractYouTubePlaylistId(playlistId) ?: playlistId.trim()
+        if (cleanId.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid YouTube playlist ID."))
+        }
+        val apiKey = configuredApiKey()
+            ?: return@withContext Result.failure(
+                IllegalStateException(
+                    "YouTube API key not configured. Add YOUTUBE_API_KEY in the AI Studio Secrets panel."
+                )
+            )
+        try {
+            val itemsUrl = "$YOUTUBE_API_BASE/playlistItems".toHttpUrl().newBuilder()
+                .addQueryParameter("part", "snippet,contentDetails")
+                .addQueryParameter("maxResults", limit.coerceIn(1, 50).toString())
+                .addQueryParameter("playlistId", cleanId)
+                .addQueryParameter("key", apiKey)
+                .build()
+            val itemsJson = executeGetJson(itemsUrl.toString())
+            val items = itemsJson.optJSONArray("items") ?: return@withContext Result.success(emptyList())
+            val videoIds = buildList {
+                for (i in 0 until items.length()) {
+                    val obj = items.optJSONObject(i) ?: continue
+                    val vid = obj.optJSONObject("contentDetails")?.optString("videoId")?.trim().orEmpty()
+                        .ifBlank { obj.optJSONObject("snippet")?.optJSONObject("resourceId")?.optString("videoId")?.trim().orEmpty() }
+                    if (vid.isNotEmpty()) add(vid)
+                }
+            }.distinct()
+
+            if (videoIds.isEmpty()) {
+                return@withContext Result.success(emptyList())
+            }
+
+            // Enrich durations and embeddability via videos endpoint (max 50 per call)
+            val detailsUrl = "$YOUTUBE_API_BASE/videos".toHttpUrl().newBuilder()
+                .addQueryParameter("part", "snippet,contentDetails,status")
+                .addQueryParameter("id", videoIds.take(50).joinToString(","))
+                .addQueryParameter("key", apiKey)
+                .build()
+            val detailsJson = executeGetJson(detailsUrl.toString())
+            val parsedMap = parseYouTubeVideos(detailsJson.optJSONArray("items") ?: JSONArray())
+                .associateBy { it.youtubeVideoId }
+            val ordered = videoIds.mapNotNull { parsedMap[it] }
+            Result.success(ordered)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed fetching YouTube playlist tracks", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun parsePlaylistSummaryFromSnippet(
+        playlistId: String,
+        snippet: JSONObject,
+        itemCount: Int
+    ): YouTubePlaylistSummary {
+        val title = decodeHtml(snippet.optString("title").trim()).ifBlank { "YouTube Playlist" }
+        val channel = decodeHtml(snippet.optString("channelTitle").trim()).ifBlank { "YouTube" }
+        val thumbs = snippet.optJSONObject("thumbnails")
+        val thumbUrl = thumbs?.optJSONObject("high")?.optString("url")?.takeIf { it.isNotBlank() }
+            ?: thumbs?.optJSONObject("medium")?.optString("url")?.takeIf { it.isNotBlank() }
+            ?: thumbs?.optJSONObject("default")?.optString("url")?.takeIf { it.isNotBlank() }
+            .orEmpty()
+        return YouTubePlaylistSummary(
+            playlistId = playlistId,
+            title = title,
+            channelTitle = channel,
+            thumbnailUrl = thumbUrl,
+            itemCount = itemCount
+        )
+    }
 
     private fun executeGetJson(url: String): JSONObject {
         val request = Request.Builder()
@@ -320,6 +504,9 @@ class OnlineMusicRepository(
             Regex("(?:https?://)?(?:www\\.|m\\.|music\\.)?youtube\\.com/(?:shorts|embed|live|v)/([A-Za-z0-9_-]{11})")
         )
 
+        private val YT_PLAYLIST_URL_REGEX = Regex("[?&]list=([A-Za-z0-9_-]{10,64})")
+        private val YT_PLAYLIST_ID_REGEX = Regex("^(PL|OLAK5uy_|UU|FL|RD|LL)[A-Za-z0-9_-]{8,60}$")
+
         fun extractYouTubeVideoId(rawInput: String): String? {
             val trimmed = rawInput.trim()
             if (trimmed.isEmpty()) return null
@@ -331,6 +518,15 @@ class OnlineMusicRepository(
                     return id
                 }
             }
+            return null
+        }
+
+        fun extractYouTubePlaylistId(rawInput: String): String? {
+            val trimmed = rawInput.trim()
+            if (trimmed.isEmpty()) return null
+            val urlMatch = YT_PLAYLIST_URL_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
+            if (!urlMatch.isNullOrBlank()) return urlMatch
+            if (YT_PLAYLIST_ID_REGEX.matches(trimmed)) return trimmed
             return null
         }
     }

@@ -18,13 +18,11 @@ import com.example.data.local.PhoneDeleteResult
 import com.example.data.remote.AppTelemetryRepository
 import com.example.data.remote.LyricsRepository
 import com.example.data.remote.OnlineMusicRepository
-import com.example.data.remote.SongRecognitionRepository
 import com.example.data.remote.SyncedLibraryRepository
 import com.example.media.AudioOutputManager
 import com.example.media.AudioOutputState
 import com.example.media.FloatingLyricsBridge
 import com.example.media.FloatingLyricsCommand
-import com.example.media.MicAudioRecorder
 import com.example.media.PlaybackController
 import com.example.media.PlaybackUiState
 import com.example.media.YouTubeBackgroundService
@@ -50,6 +48,7 @@ import com.example.model.StreamQuality
 import com.example.model.SyncedPlaylist
 import com.example.model.Track
 import com.example.model.UserProfile
+import com.example.model.YouTubePlaylistSummary
 import com.example.ui.theme.AppThemeStyle
 import com.example.ui.theme.ArtworkPaletteExtractor
 import com.example.ui.theme.DynamicArtworkColors
@@ -106,8 +105,6 @@ class MusicViewModel(
 ) : ViewModel() {
 
     private val appContext = context.applicationContext
-    private val micAudioRecorder = MicAudioRecorder(appContext)
-    private val songRecognitionRepo = SongRecognitionRepository(lyricsRepo)
     private val uid: String? = currentUserId?.takeIf { it.isNotBlank() }
 
     private var youtubeController: YouTubePlayerController? = null
@@ -242,6 +239,31 @@ class MusicViewModel(
 
     private val _onlineSearchError = MutableStateFlow<String?>(null)
     val onlineSearchError: StateFlow<String?> = _onlineSearchError.asStateFlow()
+
+    val savedYouTubePlaylists: StateFlow<List<YouTubePlaylistSummary>> =
+        prefsDataStore.savedYouTubePlaylists
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _onlinePlaylistResults = MutableStateFlow<List<YouTubePlaylistSummary>>(emptyList())
+    val onlinePlaylistResults: StateFlow<List<YouTubePlaylistSummary>> = _onlinePlaylistResults.asStateFlow()
+
+    private val _isSearchingPlaylists = MutableStateFlow(false)
+    val isSearchingPlaylists: StateFlow<Boolean> = _isSearchingPlaylists.asStateFlow()
+
+    private val _onlinePlaylistError = MutableStateFlow<String?>(null)
+    val onlinePlaylistError: StateFlow<String?> = _onlinePlaylistError.asStateFlow()
+
+    private val _activeYouTubePlaylist = MutableStateFlow<YouTubePlaylistSummary?>(null)
+    val activeYouTubePlaylist: StateFlow<YouTubePlaylistSummary?> = _activeYouTubePlaylist.asStateFlow()
+
+    private val _activeYouTubePlaylistTracks = MutableStateFlow<List<Track>>(emptyList())
+    val activeYouTubePlaylistTracks: StateFlow<List<Track>> = _activeYouTubePlaylistTracks.asStateFlow()
+
+    private val _isLoadingPlaylistTracks = MutableStateFlow(false)
+    val isLoadingPlaylistTracks: StateFlow<Boolean> = _isLoadingPlaylistTracks.asStateFlow()
+
+    private val _playlistDetailError = MutableStateFlow<String?>(null)
+    val playlistDetailError: StateFlow<String?> = _playlistDetailError.asStateFlow()
 
     val userProfileState: StateFlow<UiState<UserProfile?>> = if (uid != null) {
         syncedRepo.observeUserProfile(uid)
@@ -606,54 +628,6 @@ class MusicViewModel(
         }
     }
 
-    fun startSongRecognition() {
-        recognitionJob?.cancel()
-        recognitionJob = viewModelScope.launch {
-            _songRecognitionState.value = SongRecognitionUiState.Listening(
-                elapsedSec = 0,
-                totalSec = (MicAudioRecorder.DEFAULT_DURATION_MS / 1000L).toInt(),
-                amplitude = 0.08f
-            )
-            try {
-                // Pause current playback briefly so the mic hears the room cleanly
-                val wasPlaying = playbackState.value.playing
-                if (wasPlaying) {
-                    togglePlayPause()
-                    kotlinx.coroutines.delay(250L)
-                }
-                val audioBytes = micAudioRecorder.recordSample(
-                    durationMs = MicAudioRecorder.DEFAULT_DURATION_MS
-                ) { elapsedSec, totalSec, amp ->
-                    _songRecognitionState.value = SongRecognitionUiState.Listening(
-                        elapsedSec = elapsedSec,
-                        totalSec = totalSec,
-                        amplitude = amp
-                    )
-                }
-
-                _songRecognitionState.value = SongRecognitionUiState.Identifying
-                val match = songRecognitionRepo.identifySongAndFetchLyrics(audioBytes)
-                _songRecognitionState.value = SongRecognitionUiState.Found(match)
-            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                Log.e(TAG, "Song recognition timed out", e)
-                _songRecognitionState.value = SongRecognitionUiState.Error(
-                    "Recognition timed out. Try Google Song Search for instant matching."
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: NoSuchElementException) {
-                _songRecognitionState.value = SongRecognitionUiState.Error(
-                    e.message ?: "Could not identify the song. Try Google Song Search or hold closer to the music."
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "Song recognition failed", e)
-                _songRecognitionState.value = SongRecognitionUiState.Error(
-                    e.localizedMessage ?: "Unable to identify song right now."
-                )
-            }
-        }
-    }
-
     fun lookupSongAndLyricsByText(query: String) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return
@@ -661,8 +635,30 @@ class MusicViewModel(
         recognitionJob = viewModelScope.launch {
             _songRecognitionState.value = SongRecognitionUiState.Identifying
             try {
-                val match = songRecognitionRepo.lookupLyricsByQuery(trimmed)
-                _songRecognitionState.value = SongRecognitionUiState.Found(match)
+                val syntheticTrack = Track(
+                    id = "lookup_${trimmed.hashCode()}",
+                    title = trimmed,
+                    artist = "",
+                    album = "",
+                    genre = "",
+                    mood = "",
+                    durationSec = 210,
+                    streamUrl = "",
+                    coverKey = ""
+                )
+                val lyricsResult = lyricsRepo.identifyAndSearchLyrics(syntheticTrack, trimmed).getOrNull()
+                val resolvedTitle = lyricsResult?.identifiedTitle?.takeIf { it.isNotBlank() } ?: trimmed
+                val resolvedArtist = lyricsResult?.identifiedArtist?.takeIf { it.isNotBlank() } ?: "Search Result"
+                _songRecognitionState.value = SongRecognitionUiState.Found(
+                    RecognizedSongMatch(
+                        title = resolvedTitle,
+                        artist = resolvedArtist,
+                        album = lyricsResult?.identifiedAlbum,
+                        lyricSnippet = if (lyricsResult != null) "" else trimmed,
+                        confidence = if (lyricsResult != null) "high" else "medium",
+                        lyrics = lyricsResult
+                    )
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -679,14 +675,9 @@ class MusicViewModel(
         }
     }
 
-    fun stopRecordingAndIdentifyNow() {
-        micAudioRecorder.requestStopEarly()
-    }
-
     fun cancelSongRecognition() {
         recognitionJob?.cancel()
         recognitionJob = null
-        micAudioRecorder.releaseRecorder()
         _songRecognitionState.value = SongRecognitionUiState.Idle
     }
 
@@ -802,6 +793,107 @@ class MusicViewModel(
                 }
             _isSearchingOnline.value = false
         }
+    }
+
+    fun searchOnlinePlaylists(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _onlinePlaylistResults.value = emptyList()
+            _onlinePlaylistError.value = null
+            _isSearchingPlaylists.value = false
+            return
+        }
+        val directPlaylistId = OnlineMusicRepository.extractYouTubePlaylistId(trimmed)
+        if (directPlaylistId != null && (trimmed.contains("youtu", ignoreCase = true) || trimmed.length >= 12)) {
+            viewModelScope.launch {
+                _isSearchingPlaylists.value = true
+                _onlinePlaylistError.value = null
+                onlineMusicRepo.fetchYouTubePlaylistMetadata(directPlaylistId)
+                    .onSuccess { summary ->
+                        _onlinePlaylistResults.value = listOf(summary)
+                    }
+                    .onFailure { err ->
+                        _onlinePlaylistError.value = err.localizedMessage ?: "Failed to load YouTube playlist"
+                    }
+                _isSearchingPlaylists.value = false
+            }
+            return
+        }
+        viewModelScope.launch {
+            _isSearchingPlaylists.value = true
+            _onlinePlaylistError.value = null
+            onlineMusicRepo.searchYouTubePlaylists(trimmed)
+                .onSuccess { list ->
+                    _onlinePlaylistResults.value = list
+                }
+                .onFailure { err ->
+                    _onlinePlaylistError.value = err.localizedMessage ?: "YouTube playlist search failed"
+                }
+            _isSearchingPlaylists.value = false
+        }
+    }
+
+    fun importYouTubePlaylist(rawInput: String) {
+        val trimmed = rawInput.trim()
+        val playlistId = OnlineMusicRepository.extractYouTubePlaylistId(trimmed)
+        if (playlistId == null) {
+            _snackbarMessage.value = "Paste a valid YouTube playlist link or ID"
+            return
+        }
+        viewModelScope.launch {
+            onlineMusicRepo.fetchYouTubePlaylistMetadata(playlistId)
+                .onSuccess { summary ->
+                    prefsDataStore.saveYouTubePlaylist(summary)
+                    _snackbarMessage.value = "Saved playlist: ${summary.title}"
+                    openYouTubePlaylist(summary)
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not import YouTube playlist"
+                }
+        }
+    }
+
+    fun toggleSaveYouTubePlaylist(playlist: YouTubePlaylistSummary) {
+        val alreadySaved = savedYouTubePlaylists.value.any { it.playlistId == playlist.playlistId }
+        viewModelScope.launch {
+            if (alreadySaved) {
+                prefsDataStore.removeYouTubePlaylist(playlist.playlistId)
+                _snackbarMessage.value = "Removed \"${playlist.title}\" from Library"
+            } else {
+                prefsDataStore.saveYouTubePlaylist(playlist)
+                _snackbarMessage.value = "Saved \"${playlist.title}\" to Library"
+            }
+        }
+    }
+
+    fun openYouTubePlaylist(playlist: YouTubePlaylistSummary) {
+        _activeYouTubePlaylist.value = playlist
+        _activeYouTubePlaylistTracks.value = emptyList()
+        _playlistDetailError.value = null
+        viewModelScope.launch {
+            _isLoadingPlaylistTracks.value = true
+            onlineMusicRepo.fetchYouTubePlaylistTracks(playlist.playlistId)
+                .onSuccess { tracks ->
+                    _activeYouTubePlaylistTracks.value = tracks
+                    playbackController.updateKnownTracks(tracks)
+                }
+                .onFailure { err ->
+                    _playlistDetailError.value = err.localizedMessage ?: "Failed to load playlist tracks"
+                }
+            _isLoadingPlaylistTracks.value = false
+        }
+    }
+
+    fun retryLoadActiveYouTubePlaylist() {
+        val current = _activeYouTubePlaylist.value ?: return
+        openYouTubePlaylist(current)
+    }
+
+    fun closeYouTubePlaylist() {
+        _activeYouTubePlaylist.value = null
+        _activeYouTubePlaylistTracks.value = emptyList()
+        _playlistDetailError.value = null
+        _isLoadingPlaylistTracks.value = false
     }
 
     fun playYouTubeLink(rawInput: String) {
@@ -966,6 +1058,9 @@ class MusicViewModel(
         _onlineSearchResults.value = emptyList()
         _onlineSearchError.value = null
         _isSearchingOnline.value = false
+        _onlinePlaylistResults.value = emptyList()
+        _onlinePlaylistError.value = null
+        _isSearchingPlaylists.value = false
     }
 
     fun attachYouTubeController(controller: YouTubePlayerController) {
@@ -1793,7 +1888,6 @@ class MusicViewModel(
         super.onCleared()
         sleepTimerJob?.cancel()
         recognitionJob?.cancel()
-        micAudioRecorder.releaseRecorder()
         YouTubeBackgroundService.stop(appContext)
         playbackController.release()
         audioOutputManager.release()

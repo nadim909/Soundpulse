@@ -593,12 +593,12 @@ fun SyncedLyricsPanel(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = "Identify song with microphone",
+                                contentDescription = "Open Google Song Search",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = "Listen & Match",
+                                text = "Song Search",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,

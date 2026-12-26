@@ -51,11 +51,6 @@ data class RecognizedSongMatch(
 
 sealed interface SongRecognitionUiState {
     data object Idle : SongRecognitionUiState
-    data class Listening(
-        val elapsedSec: Int,
-        val totalSec: Int,
-        val amplitude: Float
-    ) : SongRecognitionUiState
     data object Identifying : SongRecognitionUiState
     data class Found(val match: RecognizedSongMatch) : SongRecognitionUiState
     data class Error(val message: String) : SongRecognitionUiState

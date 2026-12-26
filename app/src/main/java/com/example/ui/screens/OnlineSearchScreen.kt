@@ -20,11 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
@@ -72,13 +75,17 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.data.remote.OnlineMusicRepository
 import com.example.media.PlaybackUiState
+import com.example.model.SyncedPlaylist
 import com.example.model.Track
+import com.example.model.YouTubePlaylistSummary
 import com.example.ui.components.TrackRow
+import com.example.ui.components.YouTubePlaylistCard
 
 private enum class SearchSourceFilter(val label: String) {
     ALL("All"),
-    ONLINE("Online"),
-    LOCAL("Local Phone")
+    ONLINE("Songs"),
+    PLAYLISTS("Playlists"),
+    LOCAL("Local")
 }
 
 private val QuickSearchTopics = listOf(
@@ -96,12 +103,17 @@ private val QuickSearchTopics = listOf(
 @Composable
 fun OnlineSearchScreen(
     allTracks: List<Track>,
+    savedPlaylists: List<SyncedPlaylist>,
+    savedYouTubePlaylists: List<YouTubePlaylistSummary>,
     trendingOnlineTracks: List<Track>,
     playbackState: PlaybackUiState,
     likedTrackIds: Set<String>,
     onlineSearchResults: List<Track>,
     isSearchingOnline: Boolean,
     onlineSearchError: String?,
+    onlinePlaylistResults: List<YouTubePlaylistSummary>,
+    isSearchingPlaylists: Boolean,
+    onlinePlaylistError: String?,
     isYouTubeApiKeyConfigured: Boolean,
     isSignedIn: Boolean = false,
     isYouTubeSignedIn: Boolean = false,
@@ -109,7 +121,11 @@ fun OnlineSearchScreen(
     onYouTubeSignInClick: () -> Unit = {},
     onVoiceSearchClick: () -> Unit = {},
     onPlayYouTubeLink: (String) -> Unit = {},
+    onImportYouTubePlaylist: (String) -> Unit = {},
     onSearchOnline: (String) -> Unit,
+    onSearchPlaylists: (String) -> Unit,
+    onOpenYouTubePlaylist: (YouTubePlaylistSummary) -> Unit,
+    onToggleSaveYouTubePlaylist: (YouTubePlaylistSummary) -> Unit,
     onClearOnlineSearch: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleLike: (Track) -> Unit,
@@ -122,8 +138,15 @@ fun OnlineSearchScreen(
     var selectedFilter by rememberSaveable { mutableStateOf(SearchSourceFilter.ALL) }
     var showYouTubeLinkDialog by remember { mutableStateOf(false) }
     var linkDraft by rememberSaveable { mutableStateOf("") }
-    val detectedLinkVideoId = remember(searchQuery) {
-        if (searchQuery.contains("youtu", ignoreCase = true)) {
+    val detectedPlaylistId = remember(searchQuery) {
+        if (searchQuery.contains("youtu", ignoreCase = true) || searchQuery.contains("list=", ignoreCase = true)) {
+            OnlineMusicRepository.extractYouTubePlaylistId(searchQuery)
+        } else {
+            null
+        }
+    }
+    val detectedLinkVideoId = remember(searchQuery, detectedPlaylistId) {
+        if (detectedPlaylistId == null && searchQuery.contains("youtu", ignoreCase = true)) {
             OnlineMusicRepository.extractYouTubeVideoId(searchQuery)
         } else {
             null
@@ -134,7 +157,15 @@ fun OnlineSearchScreen(
         val trimmed = query.trim()
         keyboardController?.hide()
         if (trimmed.isNotEmpty()) {
-            onSearchOnline(trimmed)
+            when (selectedFilter) {
+                SearchSourceFilter.PLAYLISTS -> onSearchPlaylists(trimmed)
+                SearchSourceFilter.ONLINE -> onSearchOnline(trimmed)
+                SearchSourceFilter.ALL -> {
+                    onSearchOnline(trimmed)
+                    onSearchPlaylists(trimmed)
+                }
+                SearchSourceFilter.LOCAL -> Unit
+            }
         } else {
             onClearOnlineSearch()
         }
@@ -143,6 +174,19 @@ fun OnlineSearchScreen(
     val clearAllSearch: () -> Unit = {
         searchQuery = ""
         onClearOnlineSearch()
+    }
+
+    val savedYouTubeIds = remember(savedYouTubePlaylists) {
+        savedYouTubePlaylists.map { it.playlistId }.toSet()
+    }
+
+    val matchingLocalPlaylists = remember(savedPlaylists, searchQuery) {
+        val trimmed = searchQuery.trim()
+        if (trimmed.isEmpty()) savedPlaylists
+        else savedPlaylists.filter {
+            it.name.contains(trimmed, ignoreCase = true) ||
+                it.description.contains(trimmed, ignoreCase = true)
+        }
     }
 
     val localMatches = remember(allTracks, searchQuery) {
@@ -159,8 +203,9 @@ fun OnlineSearchScreen(
         }
     }
 
-    val showOnlineSection = selectedFilter != SearchSourceFilter.LOCAL
-    val showLocalSection = selectedFilter != SearchSourceFilter.ONLINE
+    val showOnlineSection = selectedFilter == SearchSourceFilter.ALL || selectedFilter == SearchSourceFilter.ONLINE
+    val showPlaylistsSection = selectedFilter == SearchSourceFilter.ALL || selectedFilter == SearchSourceFilter.PLAYLISTS
+    val showLocalSection = selectedFilter == SearchSourceFilter.ALL || selectedFilter == SearchSourceFilter.LOCAL
     val hasActiveQuery = searchQuery.isNotBlank()
 
     LazyColumn(
@@ -202,7 +247,7 @@ fun OnlineSearchScreen(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Search & play YouTube Music official tracks or filter local phone music",
+                    text = "Search songs, YouTube playlists, or local phone music",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -284,7 +329,7 @@ fun OnlineSearchScreen(
                             onClearOnlineSearch()
                         }
                     },
-                    placeholder = { Text("Search songs or paste YouTube link...") },
+                    placeholder = { Text("Search songs, playlists, or link...") },
                     leadingIcon = {
                         Icon(Icons.Rounded.Search, contentDescription = "Search music")
                     },
@@ -322,19 +367,67 @@ fun OnlineSearchScreen(
 
                 FilledTonalButton(
                     onClick = { submitSearch(searchQuery) },
-                    enabled = searchQuery.isNotBlank() && !isSearchingOnline,
+                    enabled = searchQuery.isNotBlank() && !(isSearchingOnline || isSearchingPlaylists),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .height(54.dp)
                         .testTag("unified_search_button")
                 ) {
-                    if (isSearchingOnline) {
+                    if (isSearchingOnline || isSearchingPlaylists) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp
                         )
                     } else {
                         Text("Search")
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = detectedPlaylistId != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "YouTube playlist detected",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                onImportYouTubePlaylist(searchQuery)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Open & Save")
+                        }
                     }
                 }
             }
@@ -416,22 +509,31 @@ fun OnlineSearchScreen(
             }
         }
 
-        // Source Filter Chips (All / Online / Local Phone)
+        // Source Filter Chips (All / Songs / Playlists / Local)
         item {
-            Row(
+            LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                SearchSourceFilter.entries.forEach { filter ->
+                items(SearchSourceFilter.entries) { filter ->
                     val icon = when (filter) {
                         SearchSourceFilter.ALL -> Icons.Rounded.Search
                         SearchSourceFilter.ONLINE -> Icons.Rounded.Public
+                        SearchSourceFilter.PLAYLISTS -> Icons.AutoMirrored.Rounded.PlaylistPlay
                         SearchSourceFilter.LOCAL -> Icons.Rounded.PhoneAndroid
                     }
                     FilterChip(
                         selected = selectedFilter == filter,
-                        onClick = { selectedFilter = filter },
-                        label = { Text(filter.label) },
+                        onClick = {
+                            selectedFilter = filter
+                            if (filter == SearchSourceFilter.PLAYLISTS &&
+                                searchQuery.isNotBlank() &&
+                                onlinePlaylistResults.isEmpty()
+                            ) {
+                                onSearchPlaylists(searchQuery.trim())
+                            }
+                        },
+                        label = { Text(filter.label, maxLines = 1, softWrap = false) },
                         leadingIcon = {
                             Icon(
                                 imageVector = icon,
@@ -630,6 +732,180 @@ fun OnlineSearchScreen(
                         onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                         modifier = Modifier.animateItem()
                     )
+                }
+            }
+        }
+
+        // Playlist Results (YouTube Playlists + Matching Saved Playlists)
+        if (showPlaylistsSection && (hasActiveQuery || selectedFilter == SearchSourceFilter.PLAYLISTS || onlinePlaylistResults.isNotEmpty())) {
+            if (!onlinePlaylistError.isNullOrBlank()) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = onlinePlaylistError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { onSearchPlaylists(searchQuery.trim()) }) {
+                                Text("Retry")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isSearchingPlaylists || onlinePlaylistResults.isNotEmpty() || selectedFilter == SearchSourceFilter.PLAYLISTS) {
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "YouTube Playlists",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        if (onlinePlaylistResults.isNotEmpty()) {
+                            Text(
+                                text = "${onlinePlaylistResults.size} lists",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                if (isSearchingPlaylists && onlinePlaylistResults.isEmpty()) {
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Searching YouTube playlists...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else if (onlinePlaylistResults.isEmpty() && selectedFilter == SearchSourceFilter.PLAYLISTS) {
+                    item {
+                        EmptySearchSectionCard(
+                            title = if (hasActiveQuery) "No YouTube playlists loaded yet" else "Search for YouTube playlists",
+                            subtitle = if (hasActiveQuery) {
+                                "Tap Search to find YouTube playlists for \"$searchQuery\"."
+                            } else {
+                                "Type a mood, artist, or paste a playlist link above."
+                            }
+                        )
+                    }
+                } else {
+                    items(onlinePlaylistResults, key = { "search_yt_pl_${it.playlistId}" }) { ytPlaylist ->
+                        YouTubePlaylistCard(
+                            playlist = ytPlaylist,
+                            isSaved = savedYouTubeIds.contains(ytPlaylist.playlistId),
+                            onClick = { onOpenYouTubePlaylist(ytPlaylist) },
+                            onToggleSave = { onToggleSaveYouTubePlaylist(ytPlaylist) },
+                            modifier = Modifier.animateItem()
+                        )
+                    }
+                }
+            }
+
+            if (matchingLocalPlaylists.isNotEmpty() && selectedFilter == SearchSourceFilter.PLAYLISTS) {
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QueueMusic,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Your Saved Playlists (${matchingLocalPlaylists.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+                items(matchingLocalPlaylists, key = { "search_local_pl_${it.id}" }) { playlist ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QueueMusic,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = playlist.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${playlist.trackIds.size} tracks",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val tracks = playlist.trackIds.mapNotNull { id ->
+                                        allTracks.firstOrNull { it.id == id }
+                                    }
+                                    if (tracks.isNotEmpty()) {
+                                        onPlayTrack(tracks.first(), tracks)
+                                    }
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play playlist",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -15,9 +15,12 @@ import com.example.model.EqualizerPreset
 import com.example.model.EqualizerState
 import com.example.model.StreamQuality
 import com.example.model.UserProfile
+import com.example.model.YouTubePlaylistSummary
 import com.example.ui.theme.AppThemeStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.audioPrefsDataStore by preferencesDataStore(name = "soundpulse_prefs")
 
@@ -50,6 +53,7 @@ class AudioPreferencesDataStore(context: Context) {
         val PLAYER_GLOW_ENABLED = booleanPreferencesKey("player_glow_enabled")
         val LAST_MANUAL_THEME = stringPreferencesKey("last_manual_theme")
         val HIDDEN_TRACK_IDS = stringSetPreferencesKey("hidden_track_ids")
+        val SAVED_YT_PLAYLISTS_JSON = stringPreferencesKey("saved_yt_playlists_json")
     }
 
     val installIdFlow: Flow<String?> = appContext.audioPrefsDataStore.data.map { prefs ->
@@ -92,6 +96,11 @@ class AudioPreferencesDataStore(context: Context) {
     val hiddenTrackIds: Flow<Set<String>> = appContext.audioPrefsDataStore.data.map { prefs ->
         prefs[Keys.HIDDEN_TRACK_IDS] ?: emptySet()
     }
+
+    val savedYouTubePlaylists: Flow<List<YouTubePlaylistSummary>> =
+        appContext.audioPrefsDataStore.data.map { prefs ->
+            decodeYouTubePlaylists(prefs[Keys.SAVED_YT_PLAYLISTS_JSON].orEmpty())
+        }
 
     val darkThemeEnabled: Flow<Boolean> = appContext.audioPrefsDataStore.data.map { prefs ->
         val rawStyle = prefs[Keys.APP_THEME_STYLE]
@@ -333,5 +342,60 @@ class AudioPreferencesDataStore(context: Context) {
             gaplessPlayback?.let { prefs[Keys.GAPLESS_PLAYBACK] = it }
             darkThemeEnabled?.let { prefs[Keys.DARK_THEME] = it }
         }
+    }
+
+    suspend fun saveYouTubePlaylist(playlist: YouTubePlaylistSummary) {
+        appContext.audioPrefsDataStore.edit { prefs ->
+            val current = decodeYouTubePlaylists(prefs[Keys.SAVED_YT_PLAYLISTS_JSON].orEmpty())
+            val updated = listOf(playlist) + current.filterNot { it.playlistId == playlist.playlistId }
+            prefs[Keys.SAVED_YT_PLAYLISTS_JSON] = encodeYouTubePlaylists(updated.take(60))
+        }
+    }
+
+    suspend fun removeYouTubePlaylist(playlistId: String) {
+        appContext.audioPrefsDataStore.edit { prefs ->
+            val current = decodeYouTubePlaylists(prefs[Keys.SAVED_YT_PLAYLISTS_JSON].orEmpty())
+            val updated = current.filterNot { it.playlistId == playlistId }
+            prefs[Keys.SAVED_YT_PLAYLISTS_JSON] = encodeYouTubePlaylists(updated)
+        }
+    }
+
+    private fun encodeYouTubePlaylists(list: List<YouTubePlaylistSummary>): String {
+        val arr = JSONArray()
+        for (item in list) {
+            arr.put(
+                JSONObject().apply {
+                    put("playlistId", item.playlistId)
+                    put("title", item.title)
+                    put("channelTitle", item.channelTitle)
+                    put("thumbnailUrl", item.thumbnailUrl)
+                    put("itemCount", item.itemCount)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeYouTubePlaylists(raw: String): List<YouTubePlaylistSummary> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("playlistId").trim()
+                    if (id.isEmpty()) continue
+                    add(
+                        YouTubePlaylistSummary(
+                            playlistId = id,
+                            title = obj.optString("title").ifBlank { "YouTube Playlist" },
+                            channelTitle = obj.optString("channelTitle").ifBlank { "YouTube" },
+                            thumbnailUrl = obj.optString("thumbnailUrl"),
+                            itemCount = obj.optInt("itemCount", 0)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 }

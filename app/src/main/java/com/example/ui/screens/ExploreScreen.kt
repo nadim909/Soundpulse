@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -73,7 +76,19 @@ import com.example.ui.components.TrackRow
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.LocalAppStrings
 
+private enum class ExploreViewMode {
+    SONGS,
+    ARTISTS,
+    FOLDERS
+}
+
 private data class FolderGroup(
+    val name: String,
+    val tracks: List<Track>,
+    val totalDurationSec: Int
+)
+
+private data class ArtistGroup(
     val name: String,
     val tracks: List<Track>,
     val totalDurationSec: Int
@@ -96,13 +111,21 @@ fun ExploreScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedGenre by remember { mutableStateOf("All") }
     var offlineFilterOnly by remember { mutableStateOf(false) }
-    var folderViewMode by rememberSaveable { mutableStateOf(false) }
+    var viewMode by rememberSaveable { mutableStateOf(ExploreViewMode.SONGS) }
     var selectedFolderName by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedArtistName by rememberSaveable { mutableStateOf<String?>(null) }
     var sortOption by rememberSaveable { mutableStateOf(TrackSortOption.RECENTLY_ADDED) }
     var showSortMenu by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = folderViewMode && selectedFolderName != null) {
-        selectedFolderName = null
+    BackHandler(
+        enabled = (viewMode == ExploreViewMode.FOLDERS && selectedFolderName != null) ||
+            (viewMode == ExploreViewMode.ARTISTS && selectedArtistName != null)
+    ) {
+        when (viewMode) {
+            ExploreViewMode.FOLDERS -> selectedFolderName = null
+            ExploreViewMode.ARTISTS -> selectedArtistName = null
+            ExploreViewMode.SONGS -> Unit
+        }
     }
 
     val availableGenres = remember(allTracks) {
@@ -115,8 +138,9 @@ fun ExploreScreen(
         selectedGenre,
         offlineFilterOnly,
         sortOption,
-        folderViewMode,
-        selectedFolderName
+        viewMode,
+        selectedFolderName,
+        selectedArtistName
     ) {
         val base = allTracks.filter { track ->
             val matchesQuery = searchQuery.isBlank() ||
@@ -127,9 +151,11 @@ fun ExploreScreen(
                 track.folderPath.contains(searchQuery, ignoreCase = true)
             val matchesGenre = selectedGenre == "All" || track.genre.equals(selectedGenre, ignoreCase = true)
             val matchesOffline = !offlineFilterOnly || track.localImportedUri != null || track.streamUrl.isBlank()
-            val matchesFolder = !folderViewMode || selectedFolderName == null ||
+            val matchesFolder = viewMode != ExploreViewMode.FOLDERS || selectedFolderName == null ||
                 (track.folderPath.ifBlank { "Phone Music" } == selectedFolderName)
-            matchesQuery && matchesGenre && matchesOffline && matchesFolder
+            val matchesArtist = viewMode != ExploreViewMode.ARTISTS || selectedArtistName == null ||
+                (track.artist.trim().ifBlank { "Unknown Artist" }.equals(selectedArtistName, ignoreCase = true))
+            matchesQuery && matchesGenre && matchesOffline && matchesFolder && matchesArtist
         }
         when (sortOption) {
             TrackSortOption.RECENTLY_ADDED -> base.sortedByDescending { it.dateAddedSec }
@@ -152,6 +178,20 @@ fun ExploreScreen(
                 )
             }
             .sortedBy { it.name.lowercase() }
+    }
+
+    val artistGroups = remember(filteredSortedTracks) {
+        filteredSortedTracks
+            .groupBy { it.artist.trim().ifBlank { "Unknown Artist" } }
+            .entries
+            .map { (name, tracks) ->
+                ArtistGroup(
+                    name = name,
+                    tracks = tracks,
+                    totalDurationSec = tracks.sumOf { it.durationSec }
+                )
+            }
+            .sortedWith(compareByDescending<ArtistGroup> { it.tracks.size }.thenBy { it.name.lowercase() })
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -220,10 +260,11 @@ fun ExploreScreen(
         ) {
             item {
                 FilterChip(
-                    selected = !folderViewMode,
+                    selected = viewMode == ExploreViewMode.SONGS,
                     onClick = {
-                        folderViewMode = false
+                        viewMode = ExploreViewMode.SONGS
                         selectedFolderName = null
+                        selectedArtistName = null
                     },
                     label = { Text(strings.allSongsTab) },
                     leadingIcon = {
@@ -243,8 +284,36 @@ fun ExploreScreen(
             }
             item {
                 FilterChip(
-                    selected = folderViewMode,
-                    onClick = { folderViewMode = true },
+                    selected = viewMode == ExploreViewMode.ARTISTS,
+                    onClick = {
+                        viewMode = ExploreViewMode.ARTISTS
+                        selectedArtistName = null
+                        selectedFolderName = null
+                    },
+                    label = { Text(strings.artistsTab) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
+                        selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.secondary
+                    ),
+                    modifier = Modifier.testTag("explore_mode_artists")
+                )
+            }
+            item {
+                FilterChip(
+                    selected = viewMode == ExploreViewMode.FOLDERS,
+                    onClick = {
+                        viewMode = ExploreViewMode.FOLDERS
+                        selectedFolderName = null
+                        selectedArtistName = null
+                    },
                     label = { Text(strings.foldersTab) },
                     leadingIcon = {
                         Icon(
@@ -341,8 +410,9 @@ fun ExploreScreen(
 
         val exploreViewKey = when {
             filteredSortedTracks.isEmpty() -> "empty"
-            folderViewMode && selectedFolderName == null -> "folders"
-            else -> "tracks_${selectedFolderName.orEmpty()}"
+            viewMode == ExploreViewMode.ARTISTS && selectedArtistName == null -> "artists"
+            viewMode == ExploreViewMode.FOLDERS && selectedFolderName == null -> "folders"
+            else -> "tracks_${viewMode.name}_${selectedFolderName.orEmpty()}_${selectedArtistName.orEmpty()}"
         }
 
         AnimatedContent(
@@ -387,6 +457,105 @@ fun ExploreScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        } else if (viewKey == "artists") {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 148.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                item {
+                    Text(
+                        text = if (strings.isBangla) {
+                            "${artistGroups.size}জন শিল্পী"
+                        } else {
+                            "${artistGroups.size} artists"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                items(artistGroups, key = { it.name }) { artist ->
+                    val artistInteraction = remember { MutableInteractionSource() }
+                    val isArtistPressed by artistInteraction.collectIsPressedAsState()
+                    val artistScale by animateFloatAsState(
+                        targetValue = if (isArtistPressed) 0.97f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "artistPress_${artist.name}"
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
+                            .graphicsLayer {
+                                scaleX = artistScale
+                                scaleY = artistScale
+                            }
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(
+                                interactionSource = artistInteraction,
+                                indication = LocalIndication.current,
+                                onClick = { selectedArtistName = artist.name }
+                            )
+                            .testTag("artist_row_${artist.name}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f))
+                            ) {
+                                Text(
+                                    text = artist.name.firstOrNull()?.uppercase() ?: "A",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = artist.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (strings.isBangla) {
+                                        "${artist.tracks.size}টি গান · ${formatDuration(artist.totalDurationSec)}"
+                                    } else {
+                                        "${artist.tracks.size} tracks · ${formatDuration(artist.totalDurationSec)}"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { onPlayTrack(artist.tracks.first(), artist.tracks) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play ${artist.name}",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                 }
             }
         } else if (viewKey == "folders") {
@@ -499,7 +668,11 @@ fun ExploreScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                if (folderViewMode && selectedFolderName != null) {
+                if ((viewMode == ExploreViewMode.FOLDERS && selectedFolderName != null) ||
+                    (viewMode == ExploreViewMode.ARTISTS && selectedArtistName != null)
+                ) {
+                    val isArtistDrill = viewMode == ExploreViewMode.ARTISTS
+                    val activeHeaderTitle = if (isArtistDrill) selectedArtistName.orEmpty() else selectedFolderName.orEmpty()
                     item {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -513,28 +686,44 @@ fun ExploreScreen(
                                     .padding(horizontal = 8.dp, vertical = 6.dp)
                             ) {
                                 IconButton(
-                                    onClick = { selectedFolderName = null },
+                                    onClick = {
+                                        if (isArtistDrill) selectedArtistName = null else selectedFolderName = null
+                                    },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "All folders"
+                                        contentDescription = if (isArtistDrill) "All artists" else "All folders"
                                     )
                                 }
                                 Icon(
-                                    imageVector = Icons.Rounded.Folder,
+                                    imageVector = if (isArtistDrill) Icons.Rounded.Person else Icons.Rounded.Folder,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    tint = if (isArtistDrill) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = selectedFolderName.orEmpty(),
+                                    text = activeHeaderTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     modifier = Modifier.weight(1f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                IconButton(
+                                    onClick = {
+                                        if (filteredSortedTracks.isNotEmpty()) {
+                                            onPlayTrack(filteredSortedTracks.first(), filteredSortedTracks)
+                                        }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play all",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
                     }

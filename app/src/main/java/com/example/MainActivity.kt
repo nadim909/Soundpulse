@@ -149,6 +149,7 @@ import com.example.ui.components.SleepTimerSheet
 import com.example.ui.components.SongRecognizerSheet
 import com.example.ui.components.StudioEqualizerSheet
 import com.example.ui.components.ThemeStudioSheet
+import com.example.ui.components.YouTubePlaylistDetailSheet
 import com.example.ui.components.YouTubeSignInDialog
 import com.example.ui.screens.AudioSettingsScreen
 import com.example.ui.screens.DeveloperPasscodeDialog
@@ -309,6 +310,14 @@ private fun SoundPulseApp(
     val trendingOnlineTracks by viewModel.trendingOnlineTracks.collectAsStateWithLifecycle()
     val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
     val onlineSearchError by viewModel.onlineSearchError.collectAsStateWithLifecycle()
+    val savedYouTubePlaylists by viewModel.savedYouTubePlaylists.collectAsStateWithLifecycle()
+    val onlinePlaylistResults by viewModel.onlinePlaylistResults.collectAsStateWithLifecycle()
+    val isSearchingPlaylists by viewModel.isSearchingPlaylists.collectAsStateWithLifecycle()
+    val onlinePlaylistError by viewModel.onlinePlaylistError.collectAsStateWithLifecycle()
+    val activeYouTubePlaylist by viewModel.activeYouTubePlaylist.collectAsStateWithLifecycle()
+    val activeYouTubePlaylistTracks by viewModel.activeYouTubePlaylistTracks.collectAsStateWithLifecycle()
+    val isLoadingPlaylistTracks by viewModel.isLoadingPlaylistTracks.collectAsStateWithLifecycle()
+    val playlistDetailError by viewModel.playlistDetailError.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val songRecognitionState by viewModel.songRecognitionState.collectAsStateWithLifecycle()
     var showSongRecognizerSheet by remember { mutableStateOf(false) }
@@ -502,27 +511,8 @@ private fun SoundPulseApp(
         viewModel.refreshAudioDevices()
     }
 
-    val recordAudioPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            showSongRecognizerSheet = true
-            viewModel.startSongRecognition()
-        } else {
-            viewModel.showMessage("Allow microphone access to identify playing songs")
-        }
-    }
-
     val openSongRecognizer: () -> Unit = {
         showSongRecognizerSheet = true
-    }
-
-    val startInAppMicRecognition: () -> Unit = {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            viewModel.startSongRecognition()
-        } else {
-            recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
     }
 
     val launchGoogleSongSearch: () -> Unit = {
@@ -1098,12 +1088,17 @@ private fun SoundPulseApp(
                             composable(AppTab.SEARCH.route) {
                                 OnlineSearchScreen(
                                     allTracks = allTracks,
+                                    savedPlaylists = playlists,
+                                    savedYouTubePlaylists = savedYouTubePlaylists,
                                     trendingOnlineTracks = trendingOnlineTracks,
                                     playbackState = playbackState,
                                     likedTrackIds = likedIds,
                                     onlineSearchResults = onlineSearchResults,
                                     isSearchingOnline = isSearchingOnline,
                                     onlineSearchError = onlineSearchError,
+                                    onlinePlaylistResults = onlinePlaylistResults,
+                                    isSearchingPlaylists = isSearchingPlaylists,
+                                    onlinePlaylistError = onlinePlaylistError,
                                     isYouTubeApiKeyConfigured = viewModel.isYouTubeApiKeyConfigured,
                                     isSignedIn = isSignedIn,
                                     isYouTubeSignedIn = youtubeEmbedState.isYouTubeSignedIn,
@@ -1111,7 +1106,11 @@ private fun SoundPulseApp(
                                     onYouTubeSignInClick = { showYouTubeSignInDialog = true },
                                     onVoiceSearchClick = launchGoogleVoiceSearch,
                                     onPlayYouTubeLink = viewModel::playYouTubeLink,
+                                    onImportYouTubePlaylist = viewModel::importYouTubePlaylist,
                                     onSearchOnline = viewModel::searchOnlineMusic,
+                                    onSearchPlaylists = viewModel::searchOnlinePlaylists,
+                                    onOpenYouTubePlaylist = viewModel::openYouTubePlaylist,
+                                    onToggleSaveYouTubePlaylist = viewModel::toggleSaveYouTubePlaylist,
                                     onClearOnlineSearch = viewModel::clearOnlineSearch,
                                     onPlayTrack = viewModel::playTrack,
                                     onToggleLike = viewModel::toggleLike,
@@ -1125,9 +1124,13 @@ private fun SoundPulseApp(
                                     allTracks = allTracks,
                                     playbackState = playbackState,
                                     playlistsState = playlistsState,
+                                    savedYouTubePlaylists = savedYouTubePlaylists,
                                     likedTracksState = likedTracksState,
                                     historyState = historyState,
                                     onCreatePlaylistClick = { showCreatePlaylistDialog = true },
+                                    onImportYouTubePlaylist = viewModel::importYouTubePlaylist,
+                                    onOpenYouTubePlaylist = viewModel::openYouTubePlaylist,
+                                    onToggleSaveYouTubePlaylist = viewModel::toggleSaveYouTubePlaylist,
                                     onDeletePlaylist = viewModel::deletePlaylist,
                                     onRemoveTrackFromPlaylist = viewModel::removeTrackFromPlaylist,
                                     onPlayTrack = viewModel::playTrack,
@@ -1312,9 +1315,8 @@ private fun SoundPulseApp(
                     viewModel.cancelSongRecognition()
                     launchGoogleVoiceSearch()
                 },
-                onStartListening = startInAppMicRecognition,
-                onStopAndIdentifyNow = viewModel::stopRecordingAndIdentifyNow,
                 onLookupByText = viewModel::lookupSongAndLyricsByText,
+                onResetToIdle = viewModel::cancelSongRecognition,
                 onSearchAndPlay = { match ->
                     showSongRecognizerSheet = false
                     viewModel.cancelSongRecognition()
@@ -1346,6 +1348,26 @@ private fun SoundPulseApp(
                     showSongRecognizerSheet = false
                     viewModel.cancelSongRecognition()
                 }
+            )
+        }
+
+        val currentYtPlaylist = activeYouTubePlaylist
+        if (currentYtPlaylist != null) {
+            val isSaved = savedYouTubePlaylists.any { it.playlistId == currentYtPlaylist.playlistId }
+            YouTubePlaylistDetailSheet(
+                playlist = currentYtPlaylist,
+                tracks = activeYouTubePlaylistTracks,
+                isLoading = isLoadingPlaylistTracks,
+                errorMessage = playlistDetailError,
+                isSaved = isSaved,
+                playbackState = playbackState,
+                likedIds = likedIds,
+                onToggleSave = { viewModel.toggleSaveYouTubePlaylist(currentYtPlaylist) },
+                onRetry = viewModel::retryLoadActiveYouTubePlaylist,
+                onPlayTrack = viewModel::playTrack,
+                onToggleLike = viewModel::toggleLike,
+                onAddToPlaylistClick = { trackForPlaylistSheet = it },
+                onDismiss = viewModel::closeYouTubePlaylist
             )
         }
 

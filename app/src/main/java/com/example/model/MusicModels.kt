@@ -227,3 +227,11 @@ data class ListeningHistoryEntry(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+data class YouTubePlaylistSummary(
+    val playlistId: String,
+    val title: String,
+    val channelTitle: String,
+    val thumbnailUrl: String,
+    val itemCount: Int = 0
+)

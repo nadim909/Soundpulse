@@ -23,12 +23,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Settings
@@ -63,8 +65,11 @@ import com.example.model.LikedTrack
 import com.example.model.ListeningHistoryEntry
 import com.example.model.SyncedPlaylist
 import com.example.model.Track
+import com.example.model.YouTubePlaylistSummary
 import com.example.model.coverDrawableForKey
+import com.example.ui.components.ImportYouTubePlaylistDialog
 import com.example.ui.components.TrackRow
+import com.example.ui.components.YouTubePlaylistCard
 import com.example.viewmodel.UiState
 
 @Composable
@@ -73,9 +78,13 @@ fun LibraryScreen(
     allTracks: List<Track>,
     playbackState: PlaybackUiState,
     playlistsState: UiState<List<SyncedPlaylist>>,
+    savedYouTubePlaylists: List<YouTubePlaylistSummary>,
     likedTracksState: UiState<List<LikedTrack>>,
     historyState: UiState<List<ListeningHistoryEntry>>,
     onCreatePlaylistClick: () -> Unit,
+    onImportYouTubePlaylist: (String) -> Unit,
+    onOpenYouTubePlaylist: (YouTubePlaylistSummary) -> Unit,
+    onToggleSaveYouTubePlaylist: (YouTubePlaylistSummary) -> Unit,
     onDeletePlaylist: (SyncedPlaylist) -> Unit,
     onRemoveTrackFromPlaylist: (SyncedPlaylist, String) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
@@ -85,6 +94,7 @@ fun LibraryScreen(
     onOpenSettings: () -> Unit
 ) {
     var selectedPlaylist by remember { mutableStateOf<SyncedPlaylist?>(null) }
+    var showImportYouTubeDialog by remember { mutableStateOf(false) }
 
     val likedIds = remember(likedTracksState) {
         (likedTracksState as? UiState.Success)?.data?.map { it.trackId }?.toSet() ?: emptySet()
@@ -139,22 +149,120 @@ fun LibraryScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Button(
-                    onClick = onCreatePlaylistClick,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = onCreatePlaylistClick,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("create_playlist_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("New Playlist", maxLines = 1, softWrap = false)
+                    }
+                    FilledTonalButton(
+                        onClick = { showImportYouTubeDialog = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("import_yt_playlist_button")
+                    ) {
+                        Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("YouTube List", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+
+        // YouTube Playlists Section
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "YouTube Playlists",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                if (savedYouTubePlaylists.isNotEmpty()) {
+                    Text(
+                        text = "${savedYouTubePlaylists.size} saved",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        if (savedYouTubePlaylists.isEmpty()) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("create_playlist_button")
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { showImportYouTubeDialog = true }
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("New Playlist")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Add a YouTube Playlist",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Paste a YouTube playlist URL or save one from Search to play anytime.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
+            }
+        } else {
+            items(savedYouTubePlaylists, key = { "yt_pl_${it.playlistId}" }) { ytPlaylist ->
+                YouTubePlaylistCard(
+                    playlist = ytPlaylist,
+                    isSaved = true,
+                    onClick = { onOpenYouTubePlaylist(ytPlaylist) },
+                    onToggleSave = { onToggleSaveYouTubePlaylist(ytPlaylist) },
+                    modifier = Modifier.animateItem()
+                )
             }
         }
 
@@ -401,6 +509,13 @@ fun LibraryScreen(
             onPlayTrack = { track, queue -> onPlayTrack(track, queue) },
             onToggleLike = onToggleLike,
             onRemoveTrack = { trackId -> onRemoveTrackFromPlaylist(currentPlaylist, trackId) }
+        )
+    }
+
+    if (showImportYouTubeDialog) {
+        ImportYouTubePlaylistDialog(
+            onImport = onImportYouTubePlaylist,
+            onDismiss = { showImportYouTubeDialog = false }
         )
     }
 }

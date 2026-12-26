@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -36,13 +35,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,7 +58,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,9 +80,8 @@ fun SongRecognizerSheet(
     state: SongRecognitionUiState,
     onLaunchGoogleSongSearch: () -> Unit,
     onLaunchGoogleVoiceSearch: () -> Unit,
-    onStartListening: () -> Unit,
-    onStopAndIdentifyNow: () -> Unit,
     onLookupByText: (String) -> Unit,
+    onResetToIdle: () -> Unit,
     onSearchAndPlay: (RecognizedSongMatch) -> Unit,
     onFloatLyrics: (RecognizedSongMatch) -> Unit,
     onDismiss: () -> Unit
@@ -107,7 +102,6 @@ fun SongRecognizerSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 26.dp)
         ) {
-            // Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -124,7 +118,7 @@ fun SongRecognizerSheet(
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
-                        text = "Identify Song",
+                        text = "Google Song Search",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -136,7 +130,7 @@ fun SongRecognizerSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close song recognizer",
+                        contentDescription = "Close song search",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -155,63 +149,39 @@ fun SongRecognizerSheet(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            RecognizerRadarView(
-                                title = "Google Song Search",
-                                subtitle = "Identify playing music, sing, or hum a melody with Google.",
-                                amplitude = 0.08f,
-                                isListening = false,
-                                isIdentifying = false,
-                                primaryActionLabel = "Identify with Google",
-                                primaryIcon = Icons.Rounded.GraphicEq,
-                                onOrbClick = onLaunchGoogleSongSearch,
-                                onPrimaryAction = onLaunchGoogleSongSearch
+                            GoogleSongSearchOrbView(
+                                title = "Identify any song",
+                                subtitle = "Use Google Song Search to recognize playing music, sing, or hum a melody.",
+                                isLoading = false,
+                                onClick = onLaunchGoogleSongSearch
                             )
 
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            FilledTonalButton(
+                                onClick = onLaunchGoogleVoiceSearch,
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 4.dp)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("shazam_google_voice_button")
                             ) {
-                                FilledTonalButton(
-                                    onClick = onStartListening,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("shazam_in_app_mic_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Mic,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("In-App Mic", maxLines = 1, softWrap = false)
-                                }
-                                FilledTonalButton(
-                                    onClick = onLaunchGoogleVoiceSearch,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("shazam_google_voice_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.RecordVoiceOver,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Voice Lyrics", maxLines = 1, softWrap = false)
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.RecordVoiceOver,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Search by Voice Lyrics")
                             }
 
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
 
                             OutlinedTextField(
                                 value = quickQuery,
                                 onValueChange = { quickQuery = it },
                                 singleLine = true,
-                                placeholder = { Text("Type or paste song title / lyric") },
+                                placeholder = { Text("Found in Google? Type song or lyric") },
                                 shape = RoundedCornerShape(16.dp),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                 keyboardActions = KeyboardActions(
@@ -232,7 +202,7 @@ fun SongRecognizerSheet(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Search,
-                                            contentDescription = "Search lyrics"
+                                            contentDescription = "Find lyrics"
                                         )
                                     }
                                 },
@@ -243,34 +213,12 @@ fun SongRecognizerSheet(
                         }
                     }
 
-                    is SongRecognitionUiState.Listening -> {
-                        val remaining = (current.totalSec - current.elapsedSec).coerceAtLeast(0)
-                        RecognizerRadarView(
-                            title = "Listening... ${remaining}s",
-                            subtitle = "Keep your mic facing the music or sing a line.",
-                            amplitude = current.amplitude,
-                            isListening = true,
-                            isIdentifying = false,
-                            primaryActionLabel = if (current.elapsedSec >= 3) "Match Now" else "Listening",
-                            onOrbClick = {
-                                if (current.elapsedSec >= 3) onStopAndIdentifyNow()
-                            },
-                            onPrimaryAction = onStopAndIdentifyNow,
-                            primaryEnabled = current.elapsedSec >= 3
-                        )
-                    }
-
                     SongRecognitionUiState.Identifying -> {
-                        RecognizerRadarView(
-                            title = "Identifying song...",
-                            subtitle = "Matching audio fingerprint & fetching synced lyrics.",
-                            amplitude = 0.45f,
-                            isListening = false,
-                            isIdentifying = true,
-                            primaryActionLabel = "Searching...",
-                            onOrbClick = {},
-                            onPrimaryAction = {},
-                            primaryEnabled = false
+                        GoogleSongSearchOrbView(
+                            title = "Finding lyrics...",
+                            subtitle = "Looking up synced lyrics for your song.",
+                            isLoading = true,
+                            onClick = {}
                         )
                     }
 
@@ -279,25 +227,25 @@ fun SongRecognizerSheet(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 22.dp)
+                                .padding(vertical = 20.dp)
                         ) {
                             Surface(
                                 color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                                 shape = CircleShape,
-                                modifier = Modifier.size(72.dp)
+                                modifier = Modifier.size(68.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Mic,
+                                        imageVector = Icons.Rounded.Lyrics,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(34.dp)
+                                        modifier = Modifier.size(32.dp)
                                     )
                                 }
                             }
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "Couldn't match that clip",
+                                text = "Couldn't find lyrics",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -309,29 +257,30 @@ fun SongRecognizerSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(modifier = Modifier.height(20.dp))
+                            Spacer(modifier = Modifier.height(18.dp))
                             Button(
                                 onClick = onLaunchGoogleSongSearch,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .testTag("shazam_error_google_button")
                             ) {
                                 Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Try Google Song Search")
+                                Text("Open Google Song Search")
                             }
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
                             FilledTonalButton(
-                                onClick = onStartListening,
+                                onClick = onResetToIdle,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("shazam_retry_button")
+                                    .heightIn(min = 48.dp)
                             ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Listen Again in App")
+                                Text("Try Another Song")
                             }
                         }
                     }
@@ -341,7 +290,7 @@ fun SongRecognizerSheet(
                             match = current.match,
                             onSearchAndPlay = { onSearchAndPlay(current.match) },
                             onFloatLyrics = { onFloatLyrics(current.match) },
-                            onListenAgain = onStartListening
+                            onSearchAgain = onResetToIdle
                         )
                     }
                 }
@@ -351,63 +300,40 @@ fun SongRecognizerSheet(
 }
 
 @Composable
-private fun RecognizerRadarView(
+private fun GoogleSongSearchOrbView(
     title: String,
     subtitle: String,
-    amplitude: Float,
-    isListening: Boolean,
-    isIdentifying: Boolean,
-    primaryActionLabel: String,
-    onOrbClick: () -> Unit,
-    onPrimaryAction: () -> Unit,
-    primaryEnabled: Boolean = true,
-    primaryIcon: androidx.compose.ui.graphics.vector.ImageVector? = null
+    isLoading: Boolean,
+    onClick: () -> Unit
 ) {
-    val infinite = rememberInfiniteTransition(label = "shazamRadar")
+    val infinite = rememberInfiniteTransition(label = "googleSongPulse")
     val pulse by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
+            animation = tween(1600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "shazamPulse"
-    )
-    val smoothAmp by animateFloatAsState(
-        targetValue = amplitude.coerceIn(0f, 1f),
-        animationSpec = tween(120),
-        label = "shazamAmp"
+        label = "pulse"
     )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp)
+            .padding(vertical = 8.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(210.dp)
+            modifier = Modifier.size(196.dp)
         ) {
-            if (isListening || isIdentifying) {
-                val outerScale = 0.72f + pulse * (0.48f + smoothAmp * 0.25f)
-                val outerAlpha = (1f - pulse) * (0.42f + smoothAmp * 0.25f)
+            if (isLoading) {
                 Box(
                     modifier = Modifier
-                        .size(180.dp)
-                        .scale(outerScale)
+                        .size(172.dp)
+                        .scale(0.75f + pulse * 0.42f)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = outerAlpha))
-                )
-                val midPulse = (pulse + 0.5f) % 1f
-                val midScale = 0.68f + midPulse * (0.42f + smoothAmp * 0.22f)
-                val midAlpha = (1f - midPulse) * (0.36f + smoothAmp * 0.22f)
-                Box(
-                    modifier = Modifier
-                        .size(170.dp)
-                        .scale(midScale)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.secondary.copy(alpha = midAlpha))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = (1f - pulse) * 0.36f))
                 )
             } else {
                 Box(
@@ -418,12 +344,10 @@ private fun RecognizerRadarView(
                 )
             }
 
-            val orbScale = if (isListening) 1f + smoothAmp * 0.14f else 1f
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(116.dp)
-                    .scale(orbScale)
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
@@ -433,10 +357,10 @@ private fun RecognizerRadarView(
                             )
                         )
                     )
-                    .clickable(enabled = !isIdentifying, onClick = onOrbClick)
+                    .clickable(enabled = !isLoading, onClick = onClick)
                     .testTag("shazam_orb_button")
             ) {
-                if (isIdentifying) {
+                if (isLoading) {
                     CircularProgressIndicator(
                         color = Color.White,
                         strokeWidth = 3.dp,
@@ -444,7 +368,7 @@ private fun RecognizerRadarView(
                     )
                 } else {
                     Icon(
-                        imageVector = if (isListening) Icons.Rounded.GraphicEq else Icons.Rounded.Mic,
+                        imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = title,
                         tint = Color.White,
                         modifier = Modifier.size(52.dp)
@@ -453,42 +377,43 @@ private fun RecognizerRadarView(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 12.dp)
+            modifier = Modifier.padding(horizontal = 8.dp)
         )
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        if (!isIdentifying) {
+        if (!isLoading) {
             Button(
-                onClick = onPrimaryAction,
-                enabled = primaryEnabled,
+                onClick = onClick,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
-                modifier = Modifier.testTag("shazam_primary_action")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("shazam_primary_action")
             ) {
                 Icon(
-                    imageVector = primaryIcon ?: if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    imageVector = Icons.Rounded.GraphicEq,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(primaryActionLabel, fontWeight = FontWeight.SemiBold)
+                Text("Open Google Song Search", fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -499,10 +424,9 @@ private fun RecognizedMatchView(
     match: RecognizedSongMatch,
     onSearchAndPlay: () -> Unit,
     onFloatLyrics: () -> Unit,
-    onListenAgain: () -> Unit
+    onSearchAgain: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        // Identified song card
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(20.dp),
@@ -573,7 +497,6 @@ private fun RecognizedMatchView(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Action row
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
@@ -583,6 +506,7 @@ private fun RecognizedMatchView(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 48.dp)
                     .testTag("shazam_find_play_button")
             ) {
                 Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -593,7 +517,9 @@ private fun RecognizedMatchView(
                 FilledTonalButton(
                     onClick = onFloatLyrics,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.testTag("shazam_float_lyrics_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("shazam_float_lyrics_button")
                 ) {
                     Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -601,12 +527,12 @@ private fun RecognizedMatchView(
                 }
             }
             IconButton(
-                onClick = onListenAgain,
+                onClick = onSearchAgain,
                 modifier = Modifier.minimumInteractiveComponentSize()
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "Identify another song",
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "Search another song",
                     tint = MaterialTheme.colorScheme.secondary
                 )
             }
@@ -614,7 +540,6 @@ private fun RecognizedMatchView(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Instant Lyrics Card
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -688,7 +613,7 @@ private fun RecognizedMatchView(
                         .padding(20.dp)
                 ) {
                     Text(
-                        text = "Song identified as \"${match.title}\", but full lyrics weren't found on LRCLIB yet. Tap Play Song to search & listen.",
+                        text = "No full lyrics found for \"${match.title}\" yet. Tap Play Song to search & listen.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
