@@ -250,15 +250,17 @@ class PlaybackService : MediaSessionService() {
                 eq.enabled = currentEqEnabled
                 val numBands = eq.numberOfBands.toInt()
                 val range = eq.bandLevelRange
-                val minLevel = range[0].toInt()
-                val maxLevel = range[1].toInt()
-                for (band in 0 until numBands) {
-                    val targetMb = if (currentEqEnabled) {
-                        currentBandLevelsMb.getOrElse(band) { 0 }.coerceIn(minLevel, maxLevel)
-                    } else {
-                        0
+                if (range != null && range.size >= 2) {
+                    val minLevel = range[0].toInt()
+                    val maxLevel = range[1].toInt().coerceAtLeast(minLevel)
+                    for (band in 0 until numBands) {
+                        val targetMb = if (currentEqEnabled) {
+                            currentBandLevelsMb.getOrElse(band) { 0 }.coerceIn(minLevel, maxLevel)
+                        } else {
+                            0
+                        }
+                        eq.setBandLevel(band.toShort(), targetMb.toShort())
                     }
-                    eq.setBandLevel(band.toShort(), targetMb.toShort())
                 }
             }
             bassBoost?.let { bb ->

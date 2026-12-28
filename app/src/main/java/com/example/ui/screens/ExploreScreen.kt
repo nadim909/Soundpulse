@@ -545,7 +545,7 @@ fun ExploreScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { onPlayTrack(artist.tracks.first(), artist.tracks) },
+                                onClick = { artist.tracks.firstOrNull()?.let { onPlayTrack(it, artist.tracks) } },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(
@@ -644,7 +644,7 @@ fun ExploreScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { onPlayTrack(folder.tracks.first(), folder.tracks) },
+                                onClick = { folder.tracks.firstOrNull()?.let { onPlayTrack(it, folder.tracks) } },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(

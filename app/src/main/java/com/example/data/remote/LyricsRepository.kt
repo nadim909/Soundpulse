@@ -290,7 +290,8 @@ class LyricsRepository(context: Context) {
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
             val body = resp.body?.string() ?: return null
-            return parseCandidateJson(JSONObject(body))
+            val obj = runCatching { JSONObject(body) }.getOrNull() ?: return null
+            return parseCandidateJson(obj)
         }
     }
 
@@ -303,7 +304,7 @@ class LyricsRepository(context: Context) {
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val body = resp.body?.string() ?: return emptyList()
-            val arr = JSONArray(body)
+            val arr = runCatching { JSONArray(body) }.getOrNull() ?: return emptyList()
             val list = mutableListOf<LyricsCandidate>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -318,12 +319,14 @@ class LyricsRepository(context: Context) {
         val plain = obj.optString("plainLyrics", "").trim().takeIf { it.isNotEmpty() && it != "null" }
         if (synced == null && plain == null) return null
 
-        return LyricsCandidate(
+            val rawDuration = obj.optDouble("duration", 0.0)
+            val safeDuration = if (rawDuration.isFinite()) rawDuration.toInt().coerceAtLeast(0) else 0
+            return LyricsCandidate(
             id = obj.optLong("id", obj.optString("trackName").hashCode().toLong()),
             trackName = obj.optString("trackName", "Unknown Track").trim(),
             artistName = obj.optString("artistName", "Unknown Artist").trim(),
             albumName = obj.optString("albumName", "").trim().takeIf { it.isNotEmpty() && it != "null" },
-            durationSec = obj.optDouble("duration", 0.0).toInt().coerceAtLeast(0),
+            durationSec = safeDuration,
             hasSyncedLyrics = synced != null,
             syncedLyricsRaw = synced,
             plainLyricsRaw = plain

@@ -21,13 +21,13 @@ class OfflineDownloadManager(
     val offlineTracks: Flow<List<OfflineTrackEntity>> = offlineDao.observeOfflineTracks()
 
     suspend fun importLocalAudio(uri: Uri): Result<OfflineTrackEntity> = withContext(Dispatchers.IO) {
+        val trackId = "local_${System.currentTimeMillis()}"
+        val targetFile = File(offlineDir, "$trackId.audio")
         try {
             val fileName = resolveDisplayName(uri) ?: "Imported_Track_${System.currentTimeMillis()}.mp3"
             val sanitizedName = fileName.substringBeforeLast('.')
                 .replace(Regex("[^A-Za-z0-9 _\\-]"), "")
                 .ifBlank { "Local Audio" }
-            val trackId = "local_${System.currentTimeMillis()}"
-            val targetFile = File(offlineDir, "$trackId.audio")
 
             appContext.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(targetFile).use { output ->
@@ -50,8 +50,10 @@ class OfflineDownloadManager(
             offlineDao.upsertOfflineTrack(entity)
             Result.success(entity)
         } catch (e: CancellationException) {
+            runCatching { targetFile.delete() }
             throw e
         } catch (e: Exception) {
+            runCatching { targetFile.delete() }
             Log.e(TAG, "Failed to import local audio", e)
             Result.failure(e)
         }

@@ -92,6 +92,8 @@ class FloatingLyricsService : Service() {
             }
             ACTION_START, ACTION_UPDATE -> {
                 if (!Settings.canDrawOverlays(this)) {
+                    startForegroundSafe()
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -101,7 +103,10 @@ class FloatingLyricsService : Service() {
                 currentIsPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, currentIsPlaying)
                 currentAccentColor = intent.getIntExtra(EXTRA_ACCENT_COLOR, currentAccentColor)
 
-                startForegroundSafe()
+                if (!startForegroundSafe()) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 ensureOverlayAttached()
                 updateOverlayContent()
                 FloatingLyricsBridge.setRunning(true)
@@ -110,9 +115,9 @@ class FloatingLyricsService : Service() {
         return START_STICKY
     }
 
-    private fun startForegroundSafe() {
+    private fun startForegroundSafe(): Boolean {
         val notification = buildNotification()
-        try {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceCompat.startForeground(
                     this,
@@ -123,8 +128,10 @@ class FloatingLyricsService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start floating lyrics foreground service", e)
+            false
         }
     }
 
@@ -349,8 +356,10 @@ class FloatingLyricsService : Service() {
                         isDragging = true
                     }
                     if (isDragging) {
+                        val minY = dp(24)
+                        val maxY = (resources.displayMetrics.heightPixels - dp(120)).coerceAtLeast(minY)
                         params.x = (startX + dx).coerceIn(-dp(40), dp(40))
-                        params.y = (startY + dy).coerceIn(dp(24), resources.displayMetrics.heightPixels - dp(120))
+                        params.y = (startY + dy).coerceIn(minY, maxY)
                         try {
                             wm.updateViewLayout(root, params)
                         } catch (_: Exception) {
@@ -370,7 +379,8 @@ class FloatingLyricsService : Service() {
                                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                                 Intent.FLAG_ACTIVITY_CLEAR_TOP
                         }
-                        startActivity(openIntent)
+                        runCatching { startActivity(openIntent) }
+                            .onFailure { Log.w(TAG, "Unable to open MainActivity from overlay", it) }
                     }
                     true
                 }
@@ -461,6 +471,9 @@ class FloatingLyricsService : Service() {
             isPlaying: Boolean,
             accentColorArgb: Int
         ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+                return
+            }
             val intent = Intent(context, FloatingLyricsService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TITLE, title)
@@ -469,7 +482,12 @@ class FloatingLyricsService : Service() {
                 putExtra(EXTRA_IS_PLAYING, isPlaying)
                 putExtra(EXTRA_ACCENT_COLOR, accentColorArgb)
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.onFailure { err ->
+                Log.w(TAG, "Unable to start FloatingLyricsService", err)
+                FloatingLyricsBridge.setRunning(false)
+            }
         }
 
         fun update(
@@ -489,7 +507,11 @@ class FloatingLyricsService : Service() {
                 putExtra(EXTRA_IS_PLAYING, isPlaying)
                 putExtra(EXTRA_ACCENT_COLOR, accentColorArgb)
             }
-            context.startService(intent)
+            runCatching {
+                context.startService(intent)
+            }.onFailure { err ->
+                Log.w(TAG, "Unable to update FloatingLyricsService", err)
+            }
         }
 
         fun stop(context: Context) {

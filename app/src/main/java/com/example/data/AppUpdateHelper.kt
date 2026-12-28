@@ -201,7 +201,7 @@ object AppUpdateHelper {
         )
 
         val notification = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("SoundPulse v${release.versionName} Available")
             .setContentText(release.changelog.ifBlank { "Tap to download the latest SoundPulse update." })
             .setStyle(

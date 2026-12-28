@@ -307,8 +307,10 @@ class YouTubeEmbeddedPlayerHolder(
         if (released) return
         wasPlayingAtHostPause = false
         webView?.let { wv ->
-            wv.onResume()
-            wv.resumeTimers()
+            runCatching {
+                wv.onResume()
+                wv.resumeTimers()
+            }
         }
     }
 
@@ -322,22 +324,24 @@ class YouTubeEmbeddedPlayerHolder(
             wasPlayingAtHostPause = wasPlaying && !userRequestedPause
             lastHostPauseElapsedMs = android.os.SystemClock.elapsedRealtime()
             webView?.let { wv ->
-                wv.onResume()
-                wv.resumeTimers()
+                runCatching {
+                    wv.onResume()
+                    wv.resumeTimers()
+                }
             }
             if (wasPlayingAtHostPause) {
                 mainHandler.postDelayed({
                     if (!released && backgroundPlayEnabled && !userRequestedPause && wasPlayingAtHostPause) {
                         val current = _embedState.value
                         if (!current.playing && current.videoId != null && isPlayerReady) {
-                            webView?.evaluateJavascript("window.playVideoCmd();", null)
+                            runCatching { webView?.evaluateJavascript("window.playVideoCmd();", null) }
                         }
                     }
                 }, 350L)
             }
         } else {
             wasPlayingAtHostPause = false
-            webView?.onPause()
+            runCatching { webView?.onPause() }
         }
     }
 
@@ -389,7 +393,7 @@ class YouTubeEmbeddedPlayerHolder(
         if (isPlayerReady && wv.isAttachedToWindow) {
             pendingVideoId = null
             val quoted = JSONObject.quote(pending)
-            wv.evaluateJavascript("window.loadAndPlayVideo($quoted);", null)
+            runCatching { wv.evaluateJavascript("window.loadAndPlayVideo($quoted);", null) }
         }
     }
 
@@ -502,14 +506,16 @@ class YouTubeEmbeddedPlayerHolder(
     fun release() {
         if (released) return
         released = true
+        mainHandler.removeCallbacksAndMessages(null)
         mainHandler.post {
             webView?.let { wv ->
-                (wv.parent as? ViewGroup)?.removeView(wv)
-                wv.removeJavascriptInterface("AndroidYouTube")
-                wv.stopLoading()
-                wv.destroy()
+                runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
+                runCatching { wv.removeJavascriptInterface("AndroidYouTube") }
+                runCatching { wv.stopLoading() }
+                runCatching { wv.destroy() }
             }
             webView = null
+            attachedContainer = null
         }
     }
 
@@ -569,8 +575,8 @@ class YouTubeEmbeddedPlayerHolder(
         fun onProgress(currentSec: Double, totalSec: Double) {
             mainHandler.post {
                 if (released) return@post
-                val posMs = (currentSec * 1000.0).toLong().coerceAtLeast(0L)
-                val durMs = (totalSec * 1000.0).toLong().coerceAtLeast(0L)
+                val posMs = if (currentSec.isFinite()) (currentSec * 1000.0).toLong().coerceAtLeast(0L) else 0L
+                val durMs = if (totalSec.isFinite()) (totalSec * 1000.0).toLong().coerceAtLeast(0L) else 0L
                 _embedState.update { state ->
                     state.copy(
                         positionMs = posMs,

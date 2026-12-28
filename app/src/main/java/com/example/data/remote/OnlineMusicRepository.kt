@@ -324,7 +324,7 @@ class OnlineMusicRepository(
                     IllegalArgumentException("Could not find a valid YouTube video or music link.")
                 )
             val coverKeys = listOf("midnight_synth", "velvet_echoes", "cyber_drift", "ambient_horizon")
-            val fallbackCoverKey = coverKeys[(videoId.hashCode().absoluteValue) % coverKeys.size]
+            val fallbackCoverKey = coverKeys[(videoId.hashCode() and Int.MAX_VALUE) % coverKeys.size]
 
             // 1) Try official YouTube Data API v3 if API key is configured
             val apiKey = configuredApiKey()
@@ -436,7 +436,7 @@ class OnlineMusicRepository(
                     ?: thumbnails?.optJSONObject("default")?.optString("url")?.takeIf { it.isNotBlank() }
                     ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
 
-                val coverKey = coverKeys[(videoId.hashCode().absoluteValue) % coverKeys.size]
+                val coverKey = coverKeys[(videoId.hashCode() and Int.MAX_VALUE) % coverKeys.size]
 
                 add(
                     Track(

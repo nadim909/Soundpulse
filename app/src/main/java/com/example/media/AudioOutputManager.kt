@@ -46,7 +46,7 @@ data class AudioOutputState(
 
 class AudioOutputManager(context: Context) {
     private val appContext = context.applicationContext
-    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val bluetoothManager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager?.adapter
 
@@ -121,7 +121,9 @@ class AudioOutputManager(context: Context) {
     }
 
     init {
-        audioManager.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+        runCatching {
+            audioManager?.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+        }
         val filter = IntentFilter().apply {
             addAction(ACTION_BATTERY_LEVEL_CHANGED)
             addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
@@ -223,7 +225,9 @@ class AudioOutputManager(context: Context) {
         val btPermGranted = hasBluetoothPermission()
         val (btBatteryMap, fallbackBattery) = queryBluetoothBatteryMap(btPermGranted)
 
-        val rawOutputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val rawOutputs = runCatching {
+            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        }.getOrNull() ?: emptyArray()
         val mapped = rawOutputs.mapNotNull { info ->
             when (info.type) {
                 AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> {
@@ -355,7 +359,7 @@ class AudioOutputManager(context: Context) {
     }
 
     fun release() {
-        runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
+        runCatching { audioManager?.unregisterAudioDeviceCallback(deviceCallback) }
         runCatching { appContext.unregisterReceiver(bluetoothReceiver) }
         runCatching { a2dpProxy?.let { bluetoothAdapter?.closeProfileProxy(BluetoothProfile.A2DP, it) } }
         runCatching { headsetProxy?.let { bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HEADSET, it) } }

@@ -179,7 +179,7 @@ object ArtworkPaletteExtractor {
     }
 
     private fun fallbackFromTrackSeed(track: Track): DynamicArtworkColors {
-        val seed = ("${track.id}|${track.title}|${track.artist}").hashCode().absoluteValue
+        val seed = ("${track.id}|${track.title}|${track.artist}").hashCode() and Int.MAX_VALUE
         val triple = fallbackCoverAccents[seed % fallbackCoverAccents.size]
         return DynamicArtworkColors(
             primary = triple.first,

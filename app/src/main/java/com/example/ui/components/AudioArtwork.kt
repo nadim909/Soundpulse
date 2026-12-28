@@ -190,7 +190,7 @@ fun DistinctTrackArtwork(
     modifier: Modifier = Modifier
 ) {
     val seed = remember(track.id, track.title, track.artist) {
-        ("${track.id}|${track.title}|${track.artist}").hashCode().absoluteValue
+        ("${track.id}|${track.title}|${track.artist}").hashCode() and Int.MAX_VALUE
     }
     val palette = ArtworkPalettes[seed % ArtworkPalettes.size]
     val patternVariant = (seed / 10) % 3

@@ -56,12 +56,14 @@ class SoundPulseWidgetProvider : AppWidgetProvider() {
                 .putBoolean(KEY_PLAYING, isPlaying)
                 .apply()
 
-            val manager = AppWidgetManager.getInstance(context)
-            val component = ComponentName(context, SoundPulseWidgetProvider::class.java)
-            val ids = manager.getAppWidgetIds(component)
-            if (ids.isNotEmpty()) {
-                val views = buildRemoteViews(context)
-                manager.updateAppWidget(ids, views)
+            runCatching {
+                val manager = AppWidgetManager.getInstance(context)
+                val component = ComponentName(context, SoundPulseWidgetProvider::class.java)
+                val ids = manager.getAppWidgetIds(component)
+                if (ids.isNotEmpty()) {
+                    val views = buildRemoteViews(context)
+                    manager.updateAppWidget(ids, views)
+                }
             }
         }
 

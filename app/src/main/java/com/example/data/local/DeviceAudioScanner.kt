@@ -115,7 +115,7 @@ class DeviceAudioScanner(context: Context) {
                     ).toString()
 
                     val isLossless = mimeType.contains("flac") || mimeType.contains("wav") || mimeType.contains("alac")
-                    val coverKey = coverKeys[("$title|$artist|$mediaId".hashCode().absoluteValue) % coverKeys.size]
+                    val coverKey = coverKeys[("$title|$artist|$mediaId".hashCode() and Int.MAX_VALUE) % coverKeys.size]
 
                     tracks.add(
                         Track(

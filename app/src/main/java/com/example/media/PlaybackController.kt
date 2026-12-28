@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -88,6 +89,17 @@ class PlaybackController(
                 if (pending != null) {
                     pendingPlayRequest = null
                     playTrack(pending.first, pending.second, pending.third)
+                }
+            }.onFailure { err ->
+                controllerFuture = null
+                mediaController = null
+                pendingPlayRequest = null
+                _uiState.update {
+                    it.copy(
+                        playing = false,
+                        buffering = false,
+                        errorMessage = err.localizedMessage ?: "Unable to connect to audio player service"
+                    )
                 }
             }
         }, ContextCompat.getMainExecutor(appContext))
@@ -250,8 +262,9 @@ class PlaybackController(
         if (controller.isPlaying) {
             controller.pause()
         } else {
-            if (controller.mediaItemCount == 0 && _uiState.value.currentTrack != null) {
-                playTrack(_uiState.value.currentTrack!!, _uiState.value.queue, false)
+            val currentTrack = _uiState.value.currentTrack
+            if (controller.mediaItemCount == 0 && currentTrack != null) {
+                playTrack(currentTrack, _uiState.value.queue, false)
             } else {
                 controller.play()
             }
@@ -509,18 +522,20 @@ class PlaybackController(
         }
         val imported = track.localImportedUri?.trim()
         if (!imported.isNullOrEmpty()) {
-            val parsed = Uri.parse(imported)
-            if (parsed.scheme == "file") {
-                val path = parsed.path
-                if (!path.isNullOrBlank() && File(path).exists()) return parsed
-            } else if (parsed != Uri.EMPTY) {
-                return parsed
+            val parsed = runCatching { Uri.parse(imported) }.getOrNull()
+            if (parsed != null) {
+                if (parsed.scheme == "file") {
+                    val path = parsed.path
+                    if (!path.isNullOrBlank() && File(path).exists()) return parsed
+                } else if (parsed != Uri.EMPTY) {
+                    return parsed
+                }
             }
         }
         val stream = track.streamUrl.trim()
         if (stream.isNotEmpty()) {
-            val parsed = Uri.parse(stream)
-            if (parsed != Uri.EMPTY) return parsed
+            val parsed = runCatching { Uri.parse(stream) }.getOrNull()
+            if (parsed != null && parsed != Uri.EMPTY) return parsed
         }
         return null
     }
@@ -549,7 +564,13 @@ class PlaybackController(
 
     fun release() {
         progressJob?.cancel()
-        controllerFuture?.let { MediaController.releaseFuture(it) }
+        progressJob = null
+        pendingPlayRequest = null
+        controllerFuture?.let { future ->
+            runCatching { MediaController.releaseFuture(future) }
+        }
+        controllerFuture = null
         mediaController = null
+        scope.cancel()
     }
 }

@@ -494,9 +494,9 @@ fun HomeScreen(
                         },
                         onShufflePlay = {
                             val shuffled = displayTracks.shuffled()
-                            onPlayTrack(shuffled.first(), shuffled)
+                            shuffled.firstOrNull()?.let { onPlayTrack(it, shuffled) }
                         },
-                        onPlayAll = { onPlayTrack(displayTracks.first(), displayTracks) },
+                        onPlayAll = { displayTracks.firstOrNull()?.let { onPlayTrack(it, displayTracks) } },
                         onOpenEqualizer = onOpenEqualizer,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
@@ -630,7 +630,7 @@ fun HomeScreen(
                         IconButton(
                             onClick = {
                                 val shuffled = displayTracks.shuffled()
-                                onPlayTrack(shuffled.first(), shuffled)
+                                shuffled.firstOrNull()?.let { onPlayTrack(it, shuffled) }
                             },
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
@@ -641,7 +641,7 @@ fun HomeScreen(
                             )
                         }
                         FilledTonalButton(
-                            onClick = { onPlayTrack(displayTracks.first(), displayTracks) },
+                            onClick = { displayTracks.firstOrNull()?.let { onPlayTrack(it, displayTracks) } },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .height(48.dp)
